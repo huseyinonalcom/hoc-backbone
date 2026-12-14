@@ -1,0 +1,12 @@
+# Developer ignores for this repository. A managed Backbone block is
+# appended by the kernel when someone runs `backbone` here (§3.3).
+node_modules/
+dist/
+/bin/
+coverage/
+*.out
+.backbone/
+*.tsbuildinfo
+.dart_tool/
+.packages
+pubspec.lock

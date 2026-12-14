@@ -1,0 +1,3 @@
+{
+  "note": "Exit-code precedence (\u00a715.7) is covered by internal/exitcode tests: tool error 2, kernelFault at the fail threshold 3, brokenCode and other results 1, otherwise 0. Suppressed results do not count. No kernel fixture runs a non-empty evaluation yet."
+}

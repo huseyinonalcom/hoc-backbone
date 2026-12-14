@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hoc.dev/backbone/adapter-protocol.schema.json",
+  "title": "Adapter protocol version 1",
+  "description": "Starter JSON Schema for --describe and the harvest request (Appendix A.6).",
+  "oneOf": [
+    {
+      "title": "describe",
+      "type": "object",
+      "required": ["adapter", "adapterVersion", "protocol", "language", "toolchain"],
+      "properties": {
+        "adapter": { "type": "string" },
+        "adapterVersion": { "type": "string" },
+        "protocol": { "const": 1 },
+        "language": { "enum": ["ts", "go", "dart"] },
+        "toolchain": { "type": ["object", "null"] }
+      }
+    },
+    {
+      "title": "harvest request",
+      "type": "object",
+      "required": ["protocol", "op", "repoRoot", "language", "scope", "emit", "settings", "typeErrors"],
+      "properties": {
+        "protocol": { "const": 1 },
+        "op": { "const": "harvest" },
+        "scope": { "type": "array", "items": { "type": "string" } },
+        "emit": { "type": "array", "items": { "type": "string" } },
+        "typeErrors": { "enum": ["syntax", "report"] }
+      }
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+{
+  "id": "helper-collapse",
+  "spec": "§10.4 §10.5",
+  "note": "The v3.9 helper-collapse example. h1 and h2 call each other. Expected edges are a→b (direct plus indirect through) and c→b (indirect only). Cold, and warm after editing helpers.ts so h1 calls b directly, and after deleting helpers.ts, must match. Goldens are not recorded."
+}

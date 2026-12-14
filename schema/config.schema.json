@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hoc.dev/backbone/config.schema.json",
+  "title": "BackboneConfig",
+  "description": "Starter JSON Schema for Appendix A.1. Not every cross-field constraint from the spec is encoded.",
+  "type": "object",
+  "additionalProperties": false,
+  "patternProperties": { "^x-": true },
+  "properties": {
+    "version": { "const": 1 },
+    "presets": { "type": "array", "items": { "$ref": "#/$defs/preset" } },
+    "scan": { "$ref": "#/$defs/scan" },
+    "nodeTypes": { "type": "object", "additionalProperties": { "$ref": "#/$defs/nodeType" } },
+    "groups": {
+      "type": "object",
+      "required": ["idSegments"],
+      "properties": { "idSegments": { "type": "integer", "minimum": 1 }, "nodeType": { "type": "string" } }
+    },
+    "effects": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } } },
+    "directories": { "type": "array", "items": { "$ref": "#/$defs/directory" } },
+    "rules": { "type": "array", "items": { "$ref": "#/$defs/rule" } },
+    "overrides": { "$ref": "#/$defs/overrides" },
+    "commands": { "type": "object", "additionalProperties": { "$ref": "#/$defs/command" } },
+    "generators": { "type": "object", "additionalProperties": { "$ref": "#/$defs/generator" } },
+    "ignore": { "type": "array", "items": { "$ref": "#/$defs/ignore" } },
+    "ignorePolicy": { "type": "object", "properties": { "forbid": { "type": "array", "items": { "type": "string" } } } },
+    "hooks": { "type": "array", "items": { "$ref": "#/$defs/hook" } },
+    "lsp": { "type": "object" },
+    "limits": { "type": "object" },
+    "failures": {
+      "type": "object",
+      "properties": {
+        "brokenCode": { "enum": ["error", "warning", "info", "off"] },
+        "kernelFault": { "enum": ["error", "warning"] }
+      }
+    }
+  },
+  "$defs": {
+    "preset": { "type": "object", "required": ["name"], "properties": { "name": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" } } },
+    "scan": { "type": "object" },
+    "nodeType": { "type": "object" },
+    "directory": { "type": "object", "required": ["id", "path"], "properties": { "id": { "type": "string" }, "path": { "type": "string" } } },
+    "rule": {
+      "type": "object",
+      "required": ["id", "condition", "result"],
+      "properties": {
+        "id": { "type": "string" },
+        "on": { "enum": ["node", "edge", "file", "declaration", "import", "output", "ignoreEntry", "package", "repo"] },
+        "condition": { "type": "object" },
+        "result": { "type": "object", "required": ["message", "severity"] }
+      }
+    },
+    "overrides": { "type": "object" },
+    "command": { "type": "object", "required": ["kind"] },
+    "generator": { "type": "object", "required": ["kind", "output"] },
+    "ignore": { "type": "object", "required": ["id", "rules", "reason"] },
+    "hook": { "type": "object", "required": ["name", "command"] }
+  }
+}

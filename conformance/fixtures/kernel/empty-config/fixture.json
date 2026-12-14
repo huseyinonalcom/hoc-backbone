@@ -1,0 +1,5 @@
+{
+  "id": "empty-config",
+  "spec": "§2.3",
+  "note": "No backbone.config.mts. The harness runs `backbone check` and expects exit 0, empty stdout, and .backbone/NOTE.md plus empty artifacts."
+}

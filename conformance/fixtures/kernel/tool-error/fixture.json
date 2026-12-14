@@ -1,0 +1,3 @@
+{
+  "note": "Partial: a non-template config stops with backbone/config/parser-missing (exit 2), deletes NOTE.md and ir.json, writes evaluation.toolError, and drops the managed config line (\u00a715.2, \u00a73.4). See internal/cli empty tests."
+}

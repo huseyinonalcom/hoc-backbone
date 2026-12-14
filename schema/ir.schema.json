@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hoc.dev/backbone/ir.schema.json",
+  "title": "IR",
+  "description": "Starter JSON Schema for Appendix A.2. Empty IRs use empty arrays and zero derived counts (§2.3).",
+  "type": "object",
+  "required": ["irVersion", "configHash", "files", "nodes", "edges", "imports", "derived", "meta"],
+  "properties": {
+    "irVersion": { "const": "1.0" },
+    "configHash": { "type": "string" },
+    "files": { "type": "array" },
+    "nodes": { "type": "array" },
+    "edges": { "type": "array" },
+    "imports": { "type": "array" },
+    "packages": { "type": "array" },
+    "outputs": { "type": "array" },
+    "tags": { "type": "object" },
+    "derived": {
+      "type": "object",
+      "required": ["brokenCodeCount", "harvestErrorCount", "kernelFaultCount"],
+      "properties": {
+        "brokenCodeCount": { "type": "integer", "minimum": 0 },
+        "harvestErrorCount": { "type": "integer", "minimum": 0 },
+        "kernelFaultCount": { "type": "integer", "minimum": 0 },
+        "codegenConverged": { "type": "boolean" }
+      }
+    },
+    "errors": { "type": "array" },
+    "meta": { "type": "object", "required": ["kernel", "adapters", "runId", "stage"] }
+  }
+}

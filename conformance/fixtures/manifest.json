@@ -1,0 +1,143 @@
+{
+  "areas": [
+    {
+      "id": "empty-config",
+      "dir": "kernel/empty-config",
+      "profile": "core",
+      "spec": "§2.3",
+      "status": "implemented",
+      "command": ["check"],
+      "files": ["fixture.json"],
+      "expect": { "exitCode": 0, "stdout": "" }
+    },
+    {
+      "id": "recommended-silent",
+      "dir": "kernel/recommended-silent",
+      "profile": "core",
+      "spec": "§24",
+      "status": "fixture-only",
+      "files": [
+        "fixture.json",
+        "backbone.config.mts",
+        "src/backbone/define.ts",
+        "src/billing/feature.ts",
+        "src/billing/terms.ts",
+        "src/billing/rows.ts",
+        "src/billing/plans.ts",
+        "src/billing/api.ts"
+      ]
+    },
+    {
+      "id": "helper-collapse",
+      "dir": "kernel/helper-collapse",
+      "profile": "core",
+      "spec": "§10.4 §10.5",
+      "status": "fixture-only",
+      "files": [
+        "fixture.json",
+        "backbone.config.mts",
+        "src/define.ts",
+        "src/a.ts",
+        "src/b.ts",
+        "src/c.ts",
+        "src/helpers.ts"
+      ]
+    },
+    {
+      "id": "exit-code-precedence",
+      "dir": "kernel/exit-codes",
+      "profile": "core",
+      "spec": "§15.7",
+      "status": "unit-tested",
+      "files": ["fixture.json"]
+    },
+    {
+      "id": "tool-error-cleanup",
+      "dir": "kernel/tool-error",
+      "profile": "core",
+      "spec": "§15.2",
+      "status": "partial",
+      "files": ["fixture.json"]
+    },
+    {
+      "id": "adapter-harvest-request",
+      "dir": "adapter/ts-harvest",
+      "profile": "core",
+      "spec": "§6.5",
+      "status": "fixture-only",
+      "files": ["fixture.json", "request.json"]
+    },
+    {
+      "id": "reserved-composite-keys",
+      "dir": "kernel/reserved-keys",
+      "profile": "core",
+      "spec": "§1",
+      "status": "pending",
+      "files": ["fixture.json"]
+    },
+    {
+      "id": "warm-equals-cold",
+      "dir": "kernel/warm-equals-cold",
+      "profile": "core",
+      "spec": "§23",
+      "status": "pending",
+      "files": ["fixture.json"]
+    },
+    {
+      "id": "emit-independence",
+      "dir": "kernel/emit-independence",
+      "profile": "core",
+      "spec": "§6.5",
+      "status": "pending",
+      "files": ["fixture.json"]
+    },
+    {
+      "id": "no-implicit-rules",
+      "dir": "kernel/no-implicit-rules",
+      "profile": "core",
+      "spec": "§24",
+      "status": "pending",
+      "files": ["fixture.json"]
+    },
+    {
+      "id": "hooks",
+      "dir": "hooks/control-lines",
+      "profile": "hooks",
+      "spec": "§19",
+      "status": "pending",
+      "files": ["fixture.json"]
+    },
+    {
+      "id": "codegen-core",
+      "dir": "codegen/catalog-json",
+      "profile": "codegen-core",
+      "spec": "§20",
+      "status": "pending",
+      "files": ["fixture.json"]
+    },
+    {
+      "id": "lsp",
+      "dir": "lsp/startup",
+      "profile": "lsp",
+      "spec": "§22.3",
+      "status": "pending",
+      "files": ["fixture.json"]
+    },
+    {
+      "id": "runtime",
+      "dir": "runtime/call-effect",
+      "profile": "runtime",
+      "spec": "RT5 RT6",
+      "status": "pending",
+      "files": ["fixture.json", "scenario.json"]
+    },
+    {
+      "id": "dart",
+      "dir": "dart/catalog-deferred",
+      "profile": "dart",
+      "spec": "§6.6 §9.5",
+      "status": "pending",
+      "files": ["fixture.json"]
+    }
+  ]
+}

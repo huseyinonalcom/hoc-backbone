@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hoc.dev/backbone/evaluation.schema.json",
+  "title": "Evaluation",
+  "description": "Starter JSON Schema for Appendix A.3.",
+  "type": "object",
+  "required": ["irVersion", "results", "suppressed", "ignoreStatus", "summary", "meta"],
+  "properties": {
+    "irVersion": { "const": "1.0" },
+    "configHash": { "type": "string" },
+    "results": { "type": "array" },
+    "suppressed": { "type": "array" },
+    "ignoreStatus": { "type": "array" },
+    "summary": {
+      "type": "object",
+      "required": ["error", "warning", "info", "suppressed"],
+      "properties": {
+        "error": { "type": "integer", "minimum": 0 },
+        "warning": { "type": "integer", "minimum": 0 },
+        "info": { "type": "integer", "minimum": 0 },
+        "suppressed": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "toolError": { "type": "object", "required": ["id", "message"] },
+    "meta": { "type": "object", "required": ["kernel", "adapters", "runId"] }
+  }
+}

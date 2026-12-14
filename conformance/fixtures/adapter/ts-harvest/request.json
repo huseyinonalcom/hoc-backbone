@@ -1,0 +1,18 @@
+{
+  "protocol": 1,
+  "op": "harvest",
+  "repoRoot": "/work/app",
+  "language": "ts",
+  "scope": ["src/core/money.ts", "src/features/billing/plans.ts"],
+  "emit": ["src/core/money.ts", "src/features/billing/plans.ts"],
+  "settings": {
+    "extensions": [".ts", ".tsx", ".mts", ".cts"],
+    "tsconfig": ["tsconfig.json"],
+    "functionWrappers": [],
+    "bindNamedImplementations": false,
+    "constructors": [
+      { "module": "@/backbone/define_functionality", "export": "defineFunctionality", "nodeType": "Functionality", "propsArg": 0 }
+    ]
+  },
+  "typeErrors": "syntax"
+}

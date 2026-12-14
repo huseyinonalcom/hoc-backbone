@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hoc.dev/backbone/crash.schema.json",
+  "title": "CrashReport",
+  "description": "Starter JSON Schema for Appendix A.4. detail is an object here and a string everywhere else (§15.5).",
+  "type": "object",
+  "required": ["faults", "meta"],
+  "properties": {
+    "faults": { "type": "array", "items": { "type": "object", "required": ["id", "detail"] } },
+    "meta": { "type": "object", "required": ["kernel", "runId"] }
+  }
+}

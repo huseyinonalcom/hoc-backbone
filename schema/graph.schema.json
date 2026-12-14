@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hoc.dev/backbone/graph.schema.json",
+  "title": "Graph",
+  "description": "Starter JSON Schema for Appendix A.5. An empty graph has empty vertices and edges (§18.4).",
+  "type": "object",
+  "required": ["irVersion", "vertices", "edges", "meta"],
+  "properties": {
+    "irVersion": { "const": "1.0" },
+    "vertices": { "type": "array" },
+    "edges": { "type": "array" },
+    "errors": { "type": "array" },
+    "meta": { "type": "object", "required": ["kernel", "runId"] }
+  }
+}
