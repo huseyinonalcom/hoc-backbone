@@ -1,3 +1,5 @@
 {
-  "note": "The \u00a76.5 harvest request. Expected NDJSON is not recorded; the TS adapter harvest is a stub."
+  "id": "ts-harvest",
+  "spec": "§6.5, Appendix A.6",
+  "note": "Protocol 2 harvest request replayed through the bridge; expected.ndjson is the canonical record sequence (request contains the __REPO_ROOT__ placeholder substituted at run time)."
 }

@@ -1,0 +1,212 @@
+{
+  "$defs": {
+    "AdapterInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "adapter": {
+          "type": "string"
+        },
+        "adapterVersion": {
+          "type": "string"
+        },
+        "language": {
+          "enum": [
+            "ts",
+            "go",
+            "dart"
+          ],
+          "type": "string"
+        },
+        "protocol": {
+          "type": "integer"
+        },
+        "toolchain": {
+          "$ref": "#/$defs/Toolchain"
+        }
+      },
+      "required": [
+        "language",
+        "adapter",
+        "adapterVersion",
+        "protocol"
+      ],
+      "type": "object"
+    },
+    "CrashMeta": {
+      "additionalProperties": false,
+      "properties": {
+        "adapters": {
+          "items": {
+            "$ref": "#/$defs/AdapterInfo"
+          },
+          "type": "array"
+        },
+        "kernel": {
+          "$ref": "#/$defs/Kernel"
+        },
+        "runId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kernel",
+        "runId"
+      ],
+      "type": "object"
+    },
+    "CrashReport": {
+      "additionalProperties": false,
+      "properties": {
+        "faults": {
+          "items": {
+            "$ref": "#/$defs/Fault"
+          },
+          "type": "array"
+        },
+        "meta": {
+          "$ref": "#/$defs/CrashMeta"
+        }
+      },
+      "required": [
+        "faults",
+        "meta"
+      ],
+      "type": "object"
+    },
+    "Fault": {
+      "additionalProperties": false,
+      "properties": {
+        "detail": {
+          "$ref": "#/$defs/FaultDetail"
+        },
+        "file": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "range": {
+          "$ref": "#/$defs/Range"
+        }
+      },
+      "required": [
+        "id",
+        "detail"
+      ],
+      "type": "object"
+    },
+    "FaultAdapter": {
+      "additionalProperties": false,
+      "properties": {
+        "adapterVersion": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "language",
+        "adapterVersion"
+      ],
+      "type": "object"
+    },
+    "FaultDetail": {
+      "additionalProperties": false,
+      "properties": {
+        "adapter": {
+          "$ref": "#/$defs/FaultAdapter"
+        },
+        "message": {
+          "type": "string"
+        },
+        "stack": {
+          "type": "string"
+        },
+        "stderr": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "message"
+      ],
+      "type": "object"
+    },
+    "Kernel": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "const": "backbone"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ],
+      "type": "object"
+    },
+    "Range": {
+      "additionalProperties": false,
+      "properties": {
+        "end": {
+          "items": false,
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "type": "array"
+        },
+        "start": {
+          "items": false,
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "type": "array"
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "type": "object"
+    },
+    "Toolchain": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://hoc.dev/backbone/crash.schema.json",
+  "$ref": {
+    "$ref": "#/$defs/CrashReport"
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "BackboneCrashReport"
+}

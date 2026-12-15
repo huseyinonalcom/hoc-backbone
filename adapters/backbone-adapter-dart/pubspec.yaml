@@ -1,8 +1,0 @@
-name: backbone_adapter_dart
-description: Dart language adapter skeleton for HOC Backbone (protocol v1). The catalog is deferred.
-publish_to: none
-version: 0.0.0-starter
-environment:
-  sdk: ">=3.3.0 <4.0.0"
-executables:
-  backbone-adapter-dart: backbone_adapter_dart

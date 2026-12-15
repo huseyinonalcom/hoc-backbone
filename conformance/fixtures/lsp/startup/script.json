@@ -1,0 +1,9 @@
+{
+  "steps": [
+    { "send": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"rootUri\":\"__ROOT_URI__\"}}" },
+    { "send": "{\"jsonrpc\":\"2.0\",\"method\":\"initialized\",\"params\":{}}" },
+    { "send": "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":\"__DOC_URI__\",\"languageId\":\"go\",\"version\":1,\"text\":__DOC_TEXT_JSON__}}}" },
+    { "waitContains": "\"code\":\"no-thing\"" },
+    { "shutdown": true }
+  ]
+}

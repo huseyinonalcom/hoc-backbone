@@ -3,17 +3,23 @@
   "private": true,
   "description": "HOC Backbone starter: kernel, language adapters, and runtime skeletons.",
   "workspaces": [
-    "adapters/backbone-adapter-ts",
+    "adapters/ts",
     "runtime",
     "npm/backbone"
   ],
   "scripts": {
     "build": "npm run build --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "test": "npm test --workspaces --if-present"
+    "test": "npm test --workspaces --if-present",
+    "check-versions": "node scripts/check-versions.mjs"
   },
   "devDependencies": {
     "@types/node": "22.10.2",
+    "esbuild": "0.28.2",
+    "postject": "1.0.0-alpha.6",
     "typescript": "5.7.2"
+  },
+  "volta": {
+    "node": "26.15.0"
   }
 }

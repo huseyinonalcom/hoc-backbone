@@ -1,8 +1,6 @@
 // Package scan is the scan set and the three file tiers (§6.1–§6.3).
 package scan
 
-import "github.com/hoc/backbone/internal/stub"
-
 // Tier is how the kernel may touch a path (§6.1).
 type Tier int
 
@@ -32,12 +30,4 @@ func AlwaysExcluded(name string) bool {
 	}
 }
 
-// ScanSet computes the scan set from lowered directory entries.
-//
-// TODO(§6.1): walk roots, governing entry, output masks, symlink policy.
-// TODO(§6.2): opt-in of an excluded walk root, and .gitignore patterns that
-// match the walk root itself.
-// TODO(§6.3): gitignore(5) last-match-wins, no git binary.
-func ScanSet(root string) ([]string, error) {
-	return nil, stub.TODO("§6.1", "scan set")
-}
+// ScanSet is the §6.1 scan-set computation; see Compute in scan.go.

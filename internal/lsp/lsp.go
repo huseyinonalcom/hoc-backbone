@@ -1,14 +1,968 @@
-// Package lsp is the language server (§22.3).
+// Package lsp is the language server (§22.3): full pipeline runs on
+// save (debounced, superseding runs cancel), file-local diagnostics
+// from buffer overlays on change, and freshness-aware graph
+// diagnostics.
 package lsp
 
-import "github.com/hoc/backbone/internal/stub"
+import (
+	"bufio"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+	"unicode/utf8"
 
-// Serve speaks LSP over stdio.
-//
-// TODO(§22.3): housekeeping once at startup, debounced full runs, file-local
-// results from buffer overlays, graphDiagnostics freshness, quickfix code
-// actions. On an empty configuration the process runs S0, S1, and S11 and
-// exits 0 without publishing diagnostics (§2.3); that path lives in lifecycle.
-func Serve() error {
-	return stub.TODO("§22.3", "LSP server")
+	"github.com/huseyinonalcom/hoc-backbone/internal/config"
+	"github.com/huseyinonalcom/hoc-backbone/internal/ir"
+	"github.com/huseyinonalcom/hoc-backbone/internal/lifecycle"
+	"github.com/huseyinonalcom/hoc-backbone/internal/version"
+)
+
+const (
+	fullDebounce  = 1000 * time.Millisecond
+	localDebounce = 250 * time.Millisecond
+)
+
+type rpcError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+type rpcMessage struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Method  string          `json:"method,omitempty"`
+	Params  json.RawMessage `json:"params,omitempty"`
+	Result  json.RawMessage `json:"result,omitempty"`
+	Error   *rpcError       `json:"error,omitempty"`
+}
+
+type docState struct {
+	uri      string
+	text     string
+	version  int
+	gen      atomic.Int64
+	timer    *time.Timer
+	local    []ir.Result
+	localSup []ir.Result
+	hasLocal bool
+}
+
+type server struct {
+	root         string
+	explicitRoot bool
+	noHK         bool
+	env          []string
+	in           io.Reader
+	out          io.Writer
+
+	writeMu     sync.Mutex
+	mu          sync.Mutex
+	// runWG counts scheduled full/local runs (one unit per timer,
+	// balanced when a debounce replaces a pending timer). The loop
+	// waits for it on exit/EOF so an in-flight run finishes
+	// publishing before Serve returns.
+	runWG       sync.WaitGroup
+	docs        map[string]*docState
+	started     bool
+	empty       bool
+	startedRoot string
+	// encoding is the negotiated LSP position encoding (§1):
+	// "utf-16" (LSP default) or "utf-8" when the client offers it.
+	encoding string
+	// configPaths holds the absolute paths of config modules from
+	// the last full run, for the didChangeWatchedFiles trigger.
+	configPaths map[string]bool
+
+	fullGen    atomic.Int64
+	fullTimer  *time.Timer
+	lastFull   *lifecycle.FullOutput
+	shutdownOK bool
+}
+
+// Serve runs the LSP server over in/out (§22.3) and returns the
+// process exit code. An empty configuration (§2.3) stays alive
+// publishing no diagnostics and exits 0 on shutdown or EOF.
+func Serve(root string, explicitRoot, noHousekeeping bool, env []string, in io.Reader, out io.Writer) int {
+	if in == nil {
+		in = os.Stdin
+	}
+	if out == nil {
+		out = os.Stdout
+	}
+	s := &server{
+		root:         root,
+		explicitRoot: explicitRoot,
+		noHK:         noHousekeeping,
+		env:          env,
+		in:           in,
+		out:          out,
+		docs:         map[string]*docState{},
+		encoding:     "utf-16",
+		configPaths:  map[string]bool{},
+	}
+	// §2.3: an empty configuration publishes no diagnostics. The
+	// server stays alive regardless (clients write shutdown to a
+	// dead process otherwise); the startup root may still be
+	// overridden by the initialize rootUri.
+	s.startup(root)
+	return s.loop()
+}
+
+// startup runs S0 and the config load for root; it reports the empty
+// configuration (§2.3).
+func (s *server) startup(root string) bool {
+	empty, terr := lifecycle.LSPStartup(root, s.noHK, s.env)
+	if terr != nil {
+		fmt.Fprintln(os.Stderr, "backbone: "+terr.Format())
+	}
+	s.mu.Lock()
+	s.started = true
+	s.empty = empty
+	s.startedRoot = root
+	s.mu.Unlock()
+	if !empty {
+		// §22.3 startup: a full run in the background right away,
+		// not only after `initialized`.
+		s.scheduleFull(0)
+	}
+	return empty
+}
+
+func (s *server) loop() int {
+	r := bufio.NewReader(s.in)
+	for {
+		body, err := readMessage(r)
+		if err != nil {
+			s.runWG.Wait()
+			s.mu.Lock()
+			empty := s.empty
+			s.mu.Unlock()
+			if s.shutdownOK || empty {
+				return 0
+			}
+			return 1
+		}
+		var msg rpcMessage
+		if err := json.Unmarshal(body, &msg); err != nil {
+			continue
+		}
+		exitNow, code := s.handle(msg)
+		if exitNow {
+			s.runWG.Wait()
+			return code
+		}
+	}
+}
+
+func readMessage(r *bufio.Reader) ([]byte, error) {
+	length := -1
+	for {
+		line, err := r.ReadString('\n')
+		if err != nil {
+			return nil, err
+		}
+		line = strings.TrimSpace(line)
+		if line == "" {
+			break
+		}
+		if strings.HasPrefix(strings.ToLower(line), "content-length:") {
+			n, err := strconv.Atoi(strings.TrimSpace(line[len("content-length:"):]))
+			if err != nil {
+				return nil, err
+			}
+			length = n
+		}
+	}
+	if length < 0 {
+		return nil, fmt.Errorf("missing Content-Length")
+	}
+	body := make([]byte, length)
+	if _, err := io.ReadFull(r, body); err != nil {
+		return nil, err
+	}
+	return body, nil
+}
+
+func (s *server) send(msg rpcMessage) {
+	msg.JSONRPC = "2.0"
+	body, err := json.Marshal(msg)
+	if err != nil {
+		return
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	fmt.Fprintf(s.out, "Content-Length: %d\r\n\r\n", len(body))
+	_, _ = s.out.Write(body)
+}
+
+func (s *server) reply(id json.RawMessage, value any) {
+	b, err := json.Marshal(value)
+	if err != nil {
+		b = []byte("null")
+	}
+	s.send(rpcMessage{ID: id, Result: b})
+}
+
+func (s *server) replyError(id json.RawMessage, code int, message string) {
+	s.send(rpcMessage{ID: id, Error: &rpcError{Code: code, Message: message}})
+}
+
+func (s *server) notify(method string, params any) {
+	b, _ := json.Marshal(params)
+	s.send(rpcMessage{Method: method, Params: b})
+}
+
+// handle dispatches one message; exitNow asks the loop to terminate
+// with the returned code.
+func (s *server) handle(msg rpcMessage) (bool, int) {
+	isRequest := len(msg.ID) > 0 && string(msg.ID) != "null"
+	switch msg.Method {
+	case "initialize":
+		resp, exitNow := s.onInitialize(msg.Params)
+		s.reply(msg.ID, resp)
+		return exitNow, 0
+	case "initialized":
+		s.mu.Lock()
+		started, empty := s.started, s.empty
+		s.mu.Unlock()
+		if started && !empty {
+			s.scheduleFull(fullDebounce)
+		}
+		return false, 0
+	case "shutdown":
+		s.mu.Lock()
+		s.shutdownOK = true
+		s.mu.Unlock()
+		s.reply(msg.ID, nil)
+		return false, 0
+	case "exit":
+		if s.shutdownOK {
+			return true, 0
+		}
+		return true, 1
+	case "textDocument/didOpen":
+		s.onDidOpen(msg.Params)
+	case "textDocument/didChange":
+		s.onDidChange(msg.Params)
+	case "textDocument/didSave":
+		s.onDidSave(msg.Params)
+	case "textDocument/didClose":
+		s.onDidClose(msg.Params)
+	case "workspace/didChangeWatchedFiles":
+		s.onDidChangeWatchedFiles(msg.Params)
+	case "$/cancelRequest":
+		// Superseding runs cancel their predecessors; nothing to do.
+	default:
+		if isRequest {
+			s.replyError(msg.ID, -32601, "method not found: "+msg.Method)
+		}
+	}
+	return false, 0
+}
+
+func (s *server) onInitialize(params json.RawMessage) (any, bool) {
+	var p struct {
+		RootURI  string `json:"rootUri"`
+		RootPath string `json:"rootPath"`
+		Capabilities struct {
+			General struct {
+				PositionEncodings []string `json:"positionEncodings"`
+			} `json:"general"`
+		} `json:"capabilities"`
+	}
+	_ = json.Unmarshal(params, &p)
+	// §1/LSP: negotiate the position encoding; utf-8 only when the
+	// client offers it, utf-16 otherwise (the LSP default).
+	enc := "utf-16"
+	for _, e := range p.Capabilities.General.PositionEncodings {
+		if e == "utf-8" {
+			enc = "utf-8"
+			break
+		}
+	}
+	s.mu.Lock()
+	s.encoding = enc
+	s.mu.Unlock()
+	s.mu.Lock()
+	if !s.explicitRoot {
+		if p.RootURI != "" {
+			if path := uriToPath(p.RootURI); path != "" {
+				s.root = path
+			}
+		} else if p.RootPath != "" {
+			s.root = p.RootPath
+		}
+	}
+	root := s.root
+	changed := s.startedRoot != root
+	s.mu.Unlock()
+
+	empty := false
+	if changed {
+		empty = s.startup(root)
+	} else {
+		s.mu.Lock()
+		empty = s.empty
+		s.mu.Unlock()
+	}
+
+	resp := map[string]any{
+		"capabilities": map[string]any{
+			"positionEncoding": enc,
+			"textDocumentSync": map[string]any{
+				"openClose": true,
+				"change":    1, // Full
+			},
+		},
+		"serverInfo": map[string]any{"name": "backbone", "version": version.Version},
+	}
+	// §2.3: an empty configuration stays alive publishing nothing;
+	// exiting here would leave the client writing shutdown to a
+	// dead process.
+	_ = empty
+	return resp, false
+}
+
+// --- URI helpers ---
+
+func uriToPath(uri string) string {
+	u, err := url.Parse(uri)
+	if err != nil || u.Scheme != "file" {
+		return ""
+	}
+	p := u.Path
+	// file:///C:/... → C:/...
+	if len(p) >= 3 && p[0] == '/' && p[2] == ':' {
+		p = p[1:]
+	}
+	return filepath.FromSlash(p)
+}
+
+func (s *server) uriToRel(uri string) string {
+	abs := uriToPath(uri)
+	if abs == "" {
+		return ""
+	}
+	rel, err := filepath.Rel(s.root, abs)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return ""
+	}
+	return filepath.ToSlash(rel)
+}
+
+func (s *server) relToAbs(rel string) string {
+	return filepath.Join(s.root, filepath.FromSlash(rel))
+}
+
+// --- document sync ---
+
+type textDocParam struct {
+	TextDocument struct {
+		URI        string `json:"uri"`
+		LanguageID string `json:"languageId"`
+		Version    int    `json:"version"`
+		Text       string `json:"text"`
+	} `json:"textDocument"`
+}
+
+func (s *server) onDidOpen(params json.RawMessage) {
+	var p textDocParam
+	if err := json.Unmarshal(params, &p); err != nil || p.TextDocument.URI == "" {
+		return
+	}
+	s.mu.Lock()
+	d := &docState{uri: p.TextDocument.URI, text: p.TextDocument.Text, version: p.TextDocument.Version}
+	s.docs[d.uri] = d
+	s.mu.Unlock()
+	s.scheduleLocal(d)
+	s.publish(d.uri)
+	s.sendIRStatus()
+}
+
+func (s *server) onDidChange(params json.RawMessage) {
+	var p struct {
+		TextDocument struct {
+			URI     string `json:"uri"`
+			Version int    `json:"version"`
+		} `json:"textDocument"`
+		ContentChanges []struct {
+			Text string `json:"text"`
+		} `json:"contentChanges"`
+	}
+	if err := json.Unmarshal(params, &p); err != nil || len(p.ContentChanges) == 0 {
+		return
+	}
+	s.mu.Lock()
+	d, ok := s.docs[p.TextDocument.URI]
+	if ok {
+		d.text = p.ContentChanges[len(p.ContentChanges)-1].Text
+		d.version = p.TextDocument.Version
+	}
+	s.mu.Unlock()
+	if ok {
+		s.scheduleLocal(d)
+	}
+}
+
+func (s *server) onDidSave(params json.RawMessage) {
+	s.scheduleFull(fullDebounce)
+}
+
+// onDidChangeWatchedFiles (§22.3 config-module trigger): a change
+// to any config module the last full run loaded (or the root config
+// file) schedules a debounced full run.
+func (s *server) onDidChangeWatchedFiles(params json.RawMessage) {
+	var p struct {
+		Changes []struct {
+			URI  string `json:"uri"`
+			Type int    `json:"type"`
+		} `json:"changes"`
+	}
+	if err := json.Unmarshal(params, &p); err != nil {
+		return
+	}
+	s.mu.Lock()
+	rootConfig := filepath.Join(s.root, config.FileName)
+	hit := false
+	for _, c := range p.Changes {
+		abs := uriToPath(c.URI)
+		if abs == "" {
+			continue
+		}
+		if abs == rootConfig || s.configPaths[abs] {
+			hit = true
+			break
+		}
+	}
+	s.mu.Unlock()
+	if hit {
+		s.scheduleFull(fullDebounce)
+	}
+}
+
+func (s *server) onDidClose(params json.RawMessage) {
+	var p textDocParam
+	if err := json.Unmarshal(params, &p); err != nil {
+		return
+	}
+	s.mu.Lock()
+	if d, ok := s.docs[p.TextDocument.URI]; ok {
+		if d.timer != nil && d.timer.Stop() {
+			// Pending local run will never fire: balance its Add(1).
+			s.runWG.Done()
+		}
+		delete(s.docs, p.TextDocument.URI)
+	}
+	s.mu.Unlock()
+	s.notify("textDocument/publishDiagnostics", map[string]any{
+		"uri":         p.TextDocument.URI,
+		"diagnostics": []any{},
+	})
+}
+
+// --- full runs ---
+
+func (s *server) scheduleFull(delay time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.fullTimer != nil && s.fullTimer.Stop() {
+		// Replaced before firing: balance its Add(1).
+		s.runWG.Done()
+	}
+	seq := s.fullGen.Add(1)
+	s.runWG.Add(1)
+	s.fullTimer = time.AfterFunc(delay, func() {
+		defer s.runWG.Done()
+		s.runFull(seq)
+	})
+}
+
+func (s *server) runFull(seq int64) {
+	cancelled := func() bool { return s.fullGen.Load() > seq }
+	out, err := lifecycle.FullRunLSP(s.root, nil, true, cancelled)
+	if err != nil || out == nil || out.Empty {
+		return
+	}
+	s.mu.Lock()
+	if s.fullGen.Load() != seq {
+		s.mu.Unlock()
+		return // superseded while running; a newer run publishes
+	}
+	s.lastFull = out
+	s.configPaths = map[string]bool{}
+	for _, p := range out.ConfigPaths {
+		s.configPaths[p] = true
+	}
+	docs := make([]*docState, 0, len(s.docs))
+	for _, d := range s.docs {
+		docs = append(docs, d)
+	}
+	s.mu.Unlock()
+	for _, d := range docs {
+		s.publish(d.uri)
+	}
+	s.sendIRStatus()
+}
+
+// sendIRStatus reports the age and freshness of the last full run
+// (§22.3). Fresh means every open buffer matches its file in the
+// last full IR.
+func (s *server) sendIRStatus() {
+	s.mu.Lock()
+	last := s.lastFull
+	docs := make([]*docState, 0, len(s.docs))
+	for _, d := range s.docs {
+		docs = append(docs, d)
+	}
+	s.mu.Unlock()
+	if last == nil {
+		return
+	}
+	fresh := true
+	for _, d := range docs {
+		if !s.bufferFresh(last, d) {
+			fresh = false
+		}
+	}
+	s.notify("backbone/irStatus", map[string]any{
+		"runId":      last.RunID,
+		"ageMs":      time.Since(last.FinishedAt).Milliseconds(),
+		"fresh":      fresh,
+		"finishedAt": last.FinishedAt.UnixMilli(),
+	})
+}
+
+func (s *server) bufferFresh(out *lifecycle.FullOutput, d *docState) bool {
+	rel := s.uriToRel(d.uri)
+	if rel == "" || out == nil || out.Doc == nil {
+		return true
+	}
+	s.mu.Lock()
+	text := d.text
+	s.mu.Unlock()
+	hash := contentHash(text)
+	for _, f := range out.Doc.Files {
+		if f.Path == rel {
+			return f.ContentHash == hash
+		}
+	}
+	return true // outside the scan set: nothing to be stale against
+}
+
+// --- file-local runs ---
+
+func (s *server) scheduleLocal(d *docState) {
+	d.gen.Add(1)
+	s.mu.Lock()
+	if d.timer != nil && d.timer.Stop() {
+		// Replaced before firing: balance its Add(1).
+		s.runWG.Done()
+	}
+	seq := d.gen.Load()
+	s.runWG.Add(1)
+	d.timer = time.AfterFunc(localDebounce, func() {
+		defer s.runWG.Done()
+		s.runLocal(d, seq)
+	})
+	s.mu.Unlock()
+}
+
+func (s *server) runLocal(d *docState, seq int64) {
+	s.mu.Lock()
+	if _, ok := s.docs[d.uri]; !ok {
+		s.mu.Unlock()
+		return
+	}
+	text := d.text
+	s.mu.Unlock()
+	rel := s.uriToRel(d.uri)
+	if rel == "" {
+		return
+	}
+	overlays := map[string][]byte{s.relToAbs(rel): []byte(text)}
+	cancelled := func() bool { return d.gen.Load() > seq }
+	out, err := lifecycle.FullRunLSP(s.root, overlays, false, cancelled)
+	if err != nil || out == nil || out.Empty || out.Config == nil {
+		return
+	}
+	kept, sup := fileLocalResults(out, rel)
+	s.mu.Lock()
+	if d.gen.Load() != seq {
+		s.mu.Unlock()
+		return
+	}
+	if _, ok := s.docs[d.uri]; !ok {
+		s.mu.Unlock()
+		return
+	}
+	d.local = kept
+	d.localSup = sup
+	d.hasLocal = true
+	s.mu.Unlock()
+	s.publish(d.uri)
+}
+
+// --- diagnostics publishing ---
+
+type lspPos struct {
+	Line      int `json:"line"`
+	Character int `json:"character"`
+}
+
+type lspRange struct {
+	Start lspPos `json:"start"`
+	End   lspPos `json:"end"`
+}
+
+type lspDiagnostic struct {
+	Range    lspRange `json:"range"`
+	Severity int      `json:"severity"`
+	Code     string   `json:"code"`
+	Source   string   `json:"source"`
+	Message  string   `json:"message"`
+	Tags     []int    `json:"tags,omitempty"`
+}
+
+// toLSPRange converts a kernel range (1-based lines and code-point
+// columns, §1) to LSP positions in the negotiated encoding, using
+// the buffer lines when available.
+func toLSPRange(r *ir.Range, lines []string, enc string) lspRange {
+	if r == nil {
+		return lspRange{}
+	}
+	clamp := func(v int) int {
+		if v < 1 {
+			return 0
+		}
+		return v - 1
+	}
+	return lspRange{
+		Start: lspPos{Line: clamp(r.Start[0]), Character: convertCol(lines, r.Start[0], r.Start[1], enc)},
+		End:   lspPos{Line: clamp(r.End[0]), Character: convertCol(lines, r.End[0], r.End[1], enc)},
+	}
+}
+
+// convertCol maps a 1-based code-point column on a 1-based line to
+// an offset in the negotiated encoding's units. Lines beyond the
+// buffer fall back to the code-point offset.
+func convertCol(lines []string, line1, col1 int, enc string) int {
+	cp := col1 - 1
+	if cp < 0 {
+		cp = 0
+	}
+	if line1 < 1 || line1 > len(lines) {
+		return cp
+	}
+	runes := []rune(lines[line1-1])
+	if cp > len(runes) {
+		cp = len(runes)
+	}
+	n := 0
+	for _, ru := range runes[:cp] {
+		switch enc {
+		case "utf-8":
+			n += utf8.RuneLen(ru)
+		default: // utf-16
+			if ru > 0xFFFF {
+				n += 2
+			} else {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+func severityOf(r ir.Result, suppressed bool) int {
+	if suppressed {
+		return 4 // Hint
+	}
+	switch r.Severity {
+	case "error":
+		return 1
+	case "warning":
+		return 2
+	default:
+		return 3
+	}
+}
+
+func (s *server) publish(uri string) {
+	s.mu.Lock()
+	d, open := s.docs[uri]
+	last := s.lastFull
+	s.mu.Unlock()
+	diags := []lspDiagnostic{}
+	if !open || last == nil || last.Doc == nil {
+		s.notify("textDocument/publishDiagnostics", map[string]any{"uri": uri, "diagnostics": diags})
+		return
+	}
+	rel := s.uriToRel(uri)
+	inScan := false
+	for _, f := range last.Doc.Files {
+		if f.Path == rel {
+			inScan = true
+			break
+		}
+	}
+	if rel == "" || !inScan {
+		s.notify("textDocument/publishDiagnostics", map[string]any{"uri": uri, "diagnostics": diags})
+		return
+	}
+	cfg := last.Config
+	showSup := cfg != nil && cfg.LSP != nil && cfg.LSP.ShowSuppressed
+	mode := "withholdStaleFiles"
+	if cfg != nil && cfg.LSP != nil && cfg.LSP.GraphDiagnostics != "" {
+		mode = cfg.LSP.GraphDiagnostics
+	}
+	fresh := s.bufferFresh(last, d)
+
+	s.mu.Lock()
+	local, localSup, hasLocal := d.local, d.localSup, d.hasLocal
+	text := d.text
+	enc := s.encoding
+	s.mu.Unlock()
+	lines := strings.Split(text, "\n")
+	if hasLocal {
+		for _, r := range local {
+			diags = append(diags, toDiagnostic(r, false, "", lines, enc))
+		}
+		if showSup {
+			for _, r := range localSup {
+				diags = append(diags, toDiagnostic(r, true, "", lines, enc))
+			}
+		}
+	}
+	if mode != "off" {
+		suffix := ""
+		if !fresh && mode == "showStale" {
+			suffix = " (stale)"
+		}
+		if fresh || mode == "showStale" {
+			for _, r := range last.Kept {
+				if file, rng := resultFileRange(last, r); file == rel {
+					diags = append(diags, toDiagnosticRange(r, false, suffix, rng, lines, enc))
+				}
+			}
+			if showSup {
+				for _, r := range last.Suppressed {
+					if file, rng := resultFileRange(last, r); file == rel {
+						diags = append(diags, toDiagnosticRange(r, true, suffix, rng, lines, enc))
+					}
+				}
+			}
+		}
+	}
+	s.notify("textDocument/publishDiagnostics", map[string]any{"uri": uri, "diagnostics": diags})
+}
+
+// resultFileRange resolves the file a result belongs to and its
+// range (§22.3 presentation): the result's own file/range win;
+// backbone-id-only results fall back to the last full IR's node (or
+// declaration) for both.
+func resultFileRange(last *lifecycle.FullOutput, r ir.Result) (string, *ir.Range) {
+	file, rng := r.File, r.Range
+	if last == nil || last.Doc == nil {
+		return file, rng
+	}
+	if r.BackboneID != "" && (file == "" || rng == nil) {
+		for i := range last.Doc.Nodes {
+			n := &last.Doc.Nodes[i]
+			if n.BackboneID == r.BackboneID {
+				if file == "" {
+					file = n.File
+				}
+				if rng == nil {
+					nr := n.Range
+					rng = &nr
+				}
+				break
+			}
+		}
+	}
+	if file == "" && r.Declaration != "" {
+		for _, f := range last.Doc.Files {
+			for i := range f.Declarations {
+				if f.Declarations[i].ID == r.Declaration {
+					file = f.Path
+					if rng == nil {
+						dr := f.Declarations[i].Range
+						rng = &dr
+					}
+					break
+				}
+			}
+			if file != "" {
+				break
+			}
+		}
+	}
+	if file == "" && r.BackboneID != "" {
+		for _, f := range last.Doc.Files {
+			for i := range f.Declarations {
+				if f.Declarations[i].BackboneID == r.BackboneID {
+					file = f.Path
+					if rng == nil {
+						dr := f.Declarations[i].Range
+						rng = &dr
+					}
+					break
+				}
+			}
+			if file != "" {
+				break
+			}
+		}
+	}
+	return file, rng
+}
+
+func toDiagnostic(r ir.Result, suppressed bool, suffix string, lines []string, enc string) lspDiagnostic {
+	return toDiagnosticRange(r, suppressed, suffix, r.Range, lines, enc)
+}
+
+func toDiagnosticRange(r ir.Result, suppressed bool, suffix string, rng *ir.Range, lines []string, enc string) lspDiagnostic {
+	d := lspDiagnostic{
+		Range:    toLSPRange(rng, lines, enc),
+		Severity: severityOf(r, suppressed),
+		Code:     r.Code,
+		Source:   "backbone",
+		Message:  r.Message + suffix,
+	}
+	if suppressed {
+		d.Tags = []int{1} // Unnecessary
+	}
+	return d
+}
+
+func contentHash(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// --- file-local eligibility (§22.3) ---
+
+// fileLocalResults filters a pipeline evaluation to the results a
+// file-local recompute may publish for rel: broken-code diagnostics,
+// directory containment results, and declaration/file rules
+// that read no graph-wide paths.
+func fileLocalResults(out *lifecycle.FullOutput, rel string) (kept, suppressed []ir.Result) {
+	cfg := out.Config
+	dirIDs := map[string]bool{}
+	eligible := map[string]bool{}
+	if cfg != nil {
+		for _, e := range cfg.Directories {
+			dirIDs[e.ID] = true
+		}
+		for _, r := range cfg.Rules {
+			if ruleFileLocal(&r) {
+				eligible[r.ID] = true
+			}
+		}
+	}
+	keep := func(r ir.Result) bool {
+		if r.File != rel {
+			return false
+		}
+		if r.Class == "brokenCode" {
+			return true
+		}
+		if dirIDs[r.RuleID] {
+			return true
+		}
+		return eligible[r.RuleID]
+	}
+	for _, r := range out.Kept {
+		if keep(r) {
+			kept = append(kept, r)
+		}
+	}
+	for _, r := range out.Suppressed {
+		if keep(r) {
+			suppressed = append(suppressed, r)
+		}
+	}
+	return kept, suppressed
+}
+
+var graphRoots = map[string]bool{
+	"caller": true, "callee": true, "edge": true, "rule": true, "repo": true,
+}
+
+var valuePlaceholder = regexp.MustCompile(`\{value:([^}]+)\}`)
+
+// pathReadsGraph reports whether a §13.5 path reads graph-wide data:
+// a caller/callee/edge/rule/repo root, or a derived/tags segment.
+func pathReadsGraph(p string) bool {
+	segs := strings.FieldsFunc(p, func(r rune) bool {
+		return r == '.' || r == '[' || r == ']'
+	})
+	for i, seg := range segs {
+		seg = strings.Trim(strings.TrimSpace(seg), "\"'")
+		if i == 0 && graphRoots[seg] {
+			return true
+		}
+		if seg == "derived" || seg == "tags" {
+			return true
+		}
+	}
+	return false
+}
+
+func predicatePaths(p *config.Predicate, out *[]string) {
+	if p == nil {
+		return
+	}
+	for i := range p.AllOf {
+		predicatePaths(&p.AllOf[i], out)
+	}
+	for i := range p.AnyOf {
+		predicatePaths(&p.AnyOf[i], out)
+	}
+	if p.Not != nil {
+		predicatePaths(p.Not, out)
+	}
+	if p.Operand != "" {
+		*out = append(*out, p.Operand)
+	}
+	if len(p.Value) > 0 {
+		var v any
+		if err := json.Unmarshal(p.Value, &v); err == nil {
+			if m, ok := v.(map[string]any); ok {
+				if ref, isRef := m["$ref"].(string); isRef {
+					*out = append(*out, ref)
+				}
+			}
+		}
+	}
+}
+
+// ruleFileLocal reports whether a declaration/file rule's predicate
+// and message read no graph-wide paths (§22.3).
+func ruleFileLocal(r *config.Rule) bool {
+	if r.On != "declaration" && r.On != "file" {
+		return false
+	}
+	var paths []string
+	predicatePaths(r.Condition.Where, &paths)
+	for _, m := range valuePlaceholder.FindAllStringSubmatch(r.Result.Message, -1) {
+		paths = append(paths, m[1])
+	}
+	for _, p := range paths {
+		if pathReadsGraph(p) {
+			return false
+		}
+	}
+	return true
 }

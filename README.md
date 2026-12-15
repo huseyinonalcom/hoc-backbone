@@ -1,106 +1,101 @@
 # HOC Backbone
 
-Starter repository for [HOC Backbone](docs/spec-v3.md) (Draft v3.9), a structural-analysis tool for code repositories. One Go kernel drives per-language adapters. This tree is a CLI and libraries. It is not a hosted app.
+HOC Backbone v0.0.1 is a structural-analysis tool for code repositories, driven by the normative spec in [todo/spec-v3.md](todo/spec-v3.md) (Draft v3.12). One Go kernel (`backbone`) drives per-language adapters over NDJSON transport, statically evaluates `backbone.config.mts`, assembles nodes and edges into an IR, and evaluates rules against it. A VS Code extension and a TypeScript runtime library ship alongside.
 
-The normative spec is `docs/spec-v3.md`. `docs/spec-v3-runtime.md` is the runtime companion (Part IV). `docs/spec-v3-prototype-mapping.md` is background only.
+The canonical release version is `0.0.1`. The root [VERSION](VERSION) file is the single source of truth; `node scripts/check-versions.mjs` enforces that the kernel constant, every package manifest, and the adapter describe literals all match it.
 
-## Layout
+## Install in VS Code and Cursor
 
-| Path | Spec |
-|---|---|
-| `cmd/backbone` | Kernel CLI, `backbone` (§16.2). |
-| `internal/config` | Config file, templates, Appendix A.1 types (§4, §5). |
-| `internal/housekeeping` | `.gitignore` block, generated config, lock, `NOTE.md` (§3). |
-| `internal/scan` | Scan set and the three file tiers (§6.1–§6.3). |
-| `internal/adapterclient` | Adapter protocol client (§6.4–§6.5, A.6). |
-| `internal/ir` | IR, evaluation, crash report, `graph.json` shapes (A.2–A.5). |
-| `internal/graph` | Edges, including v3.9 untracked-helper collapse, and graph files (§10, §18). |
-| `internal/rules` | Rules, preset id qualification, overrides (§5.3, §5.5, §13). |
-| `internal/selector` | Selectors (§13.4). |
-| `internal/ignore` | Ignore list (§14). |
-| `internal/hooks` | Hook stdout control lines (§19). |
-| `internal/codegen` | Generators and the Appendix C builtin table (§20). |
-| `internal/cache` | Harvest cache and generator cache (§23). |
-| `internal/fix` | Fix commands (§21). |
-| `internal/lsp` | Language server (§22.3). |
-| `internal/artifacts` | Atomic writes and canonical hashes (§3.8, §4.6, §11.2). |
-| `internal/canon` | RFC 8785 JSON (§11.2). |
-| `internal/exitcode` | Exit codes 0 / 1 / 2 / 3 (§15.7). |
-| `internal/diagnostics` | Result classes and the §25 code table. |
-| `internal/lifecycle` | S0, S1, and empty-configuration S11 (§2.3, §16). |
-| `presets/recommended.json` | The `recommended` preset, embedded in the kernel (Appendix B, §4.3). |
-| `schema/` | Starter JSON Schemas for the Appendix A documents and the adapter handshake. |
-| `npm/backbone` | Config TypeScript types shipped as the `backbone` package (§3.6). |
-| `adapters/backbone-adapter-ts` | TypeScript adapter skeleton, built on tsgo (§6.4). |
-| `adapters/backbone-adapter-go` | Go adapter skeleton, built on `go/packages` (§6.4). |
-| `adapters/backbone-adapter-dart` | Dart adapter skeleton. The catalog is deferred (§6.6, §9.5). |
-| `runtime/` | Runtime library skeleton (RT1–RT6). The kernel does not import it. |
-| `conformance/` | §24 fixture layout and a harness skeleton. |
+The release package is tracked at `editors/vscode/backbone.vsix`. From the repository root:
 
-## What works
+```bash
+code --install-extension editors/vscode/backbone.vsix
+cursor --install-extension editors/vscode/backbone.vsix
+```
 
-- `backbone check`, `prep`, `report`, `ir`, `fix`, `ignore list`, `codegen`, and `lsp` accept the flags in §16.2.
-- An empty configuration (missing `backbone.config.mts`, or a file whose bytes are a §3.4 template) runs S0, S1, and S11 only (§2.3):
-  - no scan, adapters, rules, codegen, or hooks;
-  - `.backbone/NOTE.md` with the §3.7 bytes;
-  - `config.json` is `{}`, `inputs.json` lists the config file when it exists;
-  - empty IR (`ir.json`), empty `graph.json` / `graph.mmd` / `graph.dot`;
-  - an evaluation file with empty result arrays for commands that have one (`ir` and `codegen` do not write one);
-  - `backbone ir` prints that IR as one canonical JSON line;
-  - other commands print nothing;
-  - exit code 0.
-- Housekeeping (§3.3–§3.5): managed `.gitignore` block, generated config (typed when `node_modules/backbone` exists), skip when `--no-housekeeping` is set, `BACKBONE_NO_HOUSEKEEPING` is non-empty, or `CI` is set to a value other than empty, `0`, or `false`.
-- Advisory lock on `.backbone/lock` (§3.8).
-- Tool errors print `backbone: error <id>: <message>`, exit 2, and follow the §15.2 cleanup. A config that is not a §3.4 template stops with `backbone/config/parser-missing` because static evaluation is not implemented.
-- Exit-code precedence, including the brokenCode (exit 1) versus kernelFault (exit 3) split, is implemented and unit-tested (§15.7). The full evaluator that would produce those results is a stub, so exits 1 and 3 are not produced by a repository run yet.
-- Canonical JSON (JCS) for artifacts (§11.2).
-- Hook control-line parsing (§19.4).
-- `backbone-adapter-go --describe` and `backbone-adapter-ts --describe` (protocol 1). The Go adapter reports the `go` toolchain version when `go` is on `PATH`.
-- The runtime effect policy `allowed` / `callAllowed` (RT5) and frame construction (RT2).
-- The Appendix B preset is data, embedded with `go:embed`, and unmarshals into the config types.
+Run only the command for the editor you use. To rebuild the package:
 
-## What is stubbed
+```bash
+make build-extension
+```
 
-Each stub returns an error or exits non-zero and names the spec section in the message.
+The VSIX ships only the kernel and bridge binaries plus the adapter sources. On first activation the extension builds the adapter payloads it needs on your machine, lazily per language present in the workspace: the Go toolchain for Go files, Node.js for TypeScript/JavaScript files, and the Dart SDK for Dart files. Auto-discovery checks settings, then `PATH`, then common install locations; when it fails, a wizard prompts for the executable path and saves it to `backbone.toolchain.go`, `backbone.toolchain.node`, or `backbone.toolchain.dart`. Per-adapter results (built, failed with its error, or toolchain missing) appear in the **Backbone Adapters** view in the Explorer and the **Backbone Adapters** output channel, with Retry and Locate Toolchain actions; the status bar shows a warning when any adapter failed. The release trees below instead ship prebuilt adapters and need no Go toolchain. Setting `backbone.serverPath` uses an external server binary and skips on-client builds.
 
-- Static evaluation, preset expansion, merge, and overrides (§4.2–§5).
-- Scan walks, gitignore matching, and output masks (§6.1–§6.3).
-- Adapter harvest and parse. The TS adapter does not call tsgo. The Go adapter does not call `go/packages`. The Dart adapter does not call the analyzer; Dart files stay `unsupported: catalog` until §9.5 exists.
-- Node classification, props, declaration ids (§7–§9).
-- Edge assembly and v3.9 helper collapse (§10.4–§10.5). The types include `through` and `derived.indirect`.
-- Derived facts, rule evaluation, ignore matching (§12–§14).
-- Hook processes, codegen, fix commands, LSP session, harvest cache (§19–§23).
-- Non-empty graph rendering (§18).
-- Runtime state machine and the RT6 scenario runner. `runtime/src/machine.ts` and `runtime/src/harness.ts` name the missing transitions.
+To install the kernel itself, first build the release binaries with `make binaries`, then run the install script for your platform from the repository root. It copies the self-contained release tree built under `binaries/` into `~/.local/backbone` (Windows: `%LOCALAPPDATA%\Programs\backbone`), then you add that directory to your PATH:
 
-`schema/*.schema.json` and `npm/backbone` cover the Appendix A shapes as starter schemas and TypeScript types. They do not encode every cross-field constraint.
+```bash
+./install.sh
+```
+
+```powershell
+.\install.ps1
+```
+
+Release binaries are built into `binaries/<platform>/` with `make binaries` (needs Go, Node.js, and the Dart SDK). The kernel and bridge binaries in each platform folder are versioned in git; the adapter payloads under `binaries/adapters/<platform>/` are built locally and gitignored, and the install scripts merge the platform folder with its adapters folder into the install directory. A built tree vendors the TypeScript adapter's JavaScript and complete dependencies, including its native platform package, so it runs outside this repo. Node.js is needed at run time for that adapter, and the Dart adapter binary needs a discoverable Dart SDK (`DART_SDK` or `dart` on PATH) at run time.
+
+## Building
+
+```bash
+make build          # kernel + adapters staged under bin/, npm workspaces built
+make test           # version check, go test, typecheck, npm tests
+make analyze-dart   # dart pub get + dart analyze when the SDK is installed
+node scripts/check-versions.mjs
+```
 
 ## Commands
 
 ```bash
-make test          # go test, tsc, runtime unit tests
-make build         # bin/backbone, bin/backbone-adapter-go, npm build
-make analyze-dart  # dart analyze when the Dart SDK is installed
-```
-
-```bash
-go build ./...
-go test ./...
 backbone check --root <repo>
 backbone ir --root <repo>
+backbone lsp
 ```
 
-With no config file, `backbone check` creates `backbone.config.mts` (`export default {};`) unless housekeeping is skipped, writes `.backbone/`, and exits 0.
+With no config file (or an exact §3.4 template), runs are empty: housekeeping writes `.backbone/` and empty artifacts, and exit code is 0. `--no-cache` forces cold adapter harvests. `--no-housekeeping` (or `BACKBONE_NO_HOUSEKEEPING`) skips `.backbone/` management.
 
-## Judgment calls
+## Layout
 
-- Go module path: `github.com/hoc/backbone`. Kernel version string: `0.0.0-starter`.
-- One Go module contains the kernel and the Go adapter.
-- Empty detection without a parser accepts a missing file and the two §3.4 templates (with or without the final LF). Any other file is `backbone/config/parser-missing` (exit 2). `{ version: 1 }` is empty only after lowering (§4.5), which needs the parser, so this starter rejects it.
-- The typed template is chosen when `node_modules/backbone` is a directory. Full Node `exports` resolution is part of the §4.3 stub.
-- Run ids are 32 hex characters from `crypto/rand`. §15.5’s example is a ULID.
-- `backbone lsp` on an empty configuration runs S0, S1, and S11 and exits 0, matching “every command” in §2.3. The long-running server is the §22.3 stub.
-- `backbone report` on an empty configuration deletes `reports/`, as §2.3 says, and still writes `evaluation.json`.
-- JSON Schemas are hand-written starters. The spec’s generated-from-the-types step is not done.
-- The `recommended` preset has a single source file, `presets/recommended.json`. The npm package copies it to `dist/` at build time for the `backbone/presets/recommended` export.
-- Conformance goldens for non-empty fixtures are not checked. The harness runs only the empty-config fixture end to end and checks that the other §24 areas are present on disk.
+| Path | What |
+|---|---|
+| `cmd/backbone` | Kernel CLI: `check`, `prep`, `report`, `ir`, `ignore`, `lsp`, `schema`, `root`. |
+| `internal/config` | Config loading and the §4.2 static evaluator. The kernel lexer/parser evaluates the subset itself; the TS adapter `parse` operation exists in the protocol but the kernel does not use it for config. |
+| `internal/scan` | Scan set and file tiers (§6.1–§6.3). |
+| `internal/adapterclient` | Adapter locate/describe/harvest/parse transport (§6.4–§6.5), with timeouts and crash-keeps-records. |
+| `adapters/go/internal/harvest` | Go harvest core in the Go adapter module. Adapter wire types for every language are generated from `schema/adapter-protocol.schema.json` (Go: `adapters/go/internal/protocol/`). |
+| `internal/assemble`, `internal/derive` | Node/edge assembly from unit records and derived facts (§7–§12). |
+| `internal/rules`, `internal/selector`, `internal/ignore` | Rule evaluation, selectors, suppression (§13–§14). |
+| `internal/cache` | §23 harvest cache: unit keys from rehashed read sets, per-unit store, `--no-cache` for cold runs. |
+| `internal/lifecycle` | Pipeline stages S0–S11, reports, exit codes. |
+| `internal/lsp` | Language server (§22.3). |
+| `internal/ir`, `internal/graph`, `internal/canon`, `internal/schemaemit` | IR and graph shapes, canonical JSON, generated schemas. |
+| `internal/housekeeping`, `internal/artifacts`, `internal/diagnostics`, `internal/exitcode`, `internal/mask`, `internal/root`, `internal/stub`, `internal/version` | `.backbone/` housekeeping and locks, atomic writes, diagnostic ids, exit codes, output masks, version identity. |
+| `adapters/go` | Go adapter module: standalone adapter binary (NDJSON shell over `harvest`). |
+| `adapters/ts` | TypeScript adapter on the pinned `typescript@7.1.1-rc` API: harvest with tracked return types, references, imports, diagnostics, plus the `parse` operation. |
+| `adapters/dart` | Dart adapter on the analyzer element model: the §9.5 catalog harvest (declarations by category, references, imports, library units and reads). Selectors use `languagePrimitives.dart.*`. |
+| `adapter-bridge` | Kernel-side bridge staged beside the kernel binary; routes each `<lang> <op>` request to the payload under `adapters/<lang>/` beside it (binaries for Go, and for TS/Dart when the payload carries a compiled `backbone-adapter-<lang>` binary; otherwise node on `dist/cli.js` for TS and dart on the Dart sources). Kept separate from the adapters: it is staging machinery, and may later accept plugins for other language adapters. |
+| `editors/vscode` | VS Code extension (LSP client, bundled server staging with adapters). |
+| `npm/backbone` | `backbone` npm package: config TypeScript types. |
+| `runtime/` | TypeScript runtime library (Part IV); the kernel does not import it. |
+| `schema/` | JSON Schemas generated from the Go types (`internal/schemaemit`); freshness is test-enforced. |
+| `conformance/` | §24 fixture layout and harness. |
+| `todo/roadmap.md` | What in the spec is not yet implemented, phased. |
+
+## Distribution layout
+
+`make build` (or the VS Code `build-server` script) stages one self-contained tree:
+
+```
+bin/
+  backbone[.exe]
+  adapter-bridge[.exe]              routes by language
+  adapters/go/                      Go adapter binary
+  adapters/ts/                      dist/cli.js + vendored node_modules (run with node)
+  adapters/dart/                    backbone-adapter-dart[.exe] binary + Dart sources (dart fallback)
+```
+
+The kernel finds the bridge beside its own executable (after `BACKBONE_ADAPTER_BRIDGE`, before `PATH`; §6.4), uniformly for every language. The bridge itself is never staged inside the adapters folder: it sits beside the kernel, and the payloads sit under the sibling `adapters/<lang>/` folders.
+
+## Status
+
+Implemented and tested: config evaluation and lowering, scan, NDJSON adapter transport for Go/TS/Dart, the Dart catalog harvest, TS tracked types and `parse`, harvest cache, assembly, derived facts, rules, suppression, exit codes, IR/graph/report output, LSP, and the VS Code extension.
+
+Deferred by the spec, not implemented in v0.0.1: the plugin flow (§19 hook runner and §21 commands, two edges of one feature), codegen (§20), and conformance goldens beyond harness presence checks. See [todo/roadmap.md](todo/roadmap.md). User documentation lives in [docs/](docs/index.md).

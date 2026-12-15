@@ -1,5 +1,0 @@
-{
-  "id": "recommended-silent",
-  "spec": "§24",
-  "note": "Expanded form of the recommended-preset fixture. No tsconfig.json and no package.json (fallback program, §6.6). Constructors follow Feature, Artifact, DbFunction, Functionality, EntryPoint. Every props object ends with documentation.summary. Expected: no results, exit 0. Goldens are not recorded; the kernel cannot lower this config yet."
-}

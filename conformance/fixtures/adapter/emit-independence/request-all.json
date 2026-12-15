@@ -1,0 +1,10 @@
+{
+  "protocol": 2,
+  "op": "harvest",
+  "language": "ts",
+  "repoRoot": "__REPO_ROOT__",
+  "scope": ["src/a.ts", "src/b.ts"],
+  "emit": ["src/a.ts", "src/b.ts"],
+  "settings": { "trackedTypes": [] },
+  "buildContext": {}
+}

@@ -1,0 +1,129 @@
+{
+  "name": "backbone",
+  "displayName": "Backbone",
+  "description": "Structural analysis for Go, TypeScript, and Dart repositories, powered by the Backbone language server.",
+  "version": "0.0.1",
+  "publisher": "hoc-backbone",
+  "icon": "icon.png",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Linters"
+  ],
+  "keywords": [
+    "backbone",
+    "lsp",
+    "static-analysis",
+    "go",
+    "typescript"
+  ],
+  "activationEvents": [
+    "workspaceContains:**/backbone.config.mts"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "configuration": {
+      "title": "Backbone",
+      "properties": {
+        "backbone.serverPath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to the backbone server binary. Empty builds the adapters on this machine and uses the assembled server in the extension storage."
+        },
+        "backbone.toolchain.go": {
+          "type": "string",
+          "default": "",
+          "description": "Path to the Go executable used to build the Go adapter on this machine. Leave empty to auto-detect (a wizard prompts when it cannot be found)."
+        },
+        "backbone.toolchain.node": {
+          "type": "string",
+          "default": "",
+          "description": "Path to the Node.js executable used to build (and run) the TypeScript adapter on this machine. Leave empty to auto-detect (a wizard prompts when it cannot be found)."
+        },
+        "backbone.toolchain.dart": {
+          "type": "string",
+          "default": "",
+          "description": "Path to the Dart executable used to build the Dart adapter on this machine. Leave empty to auto-detect (a wizard prompts when it cannot be found)."
+        },
+        "backbone.trace.server": {
+          "type": "string",
+          "enum": [
+            "off",
+            "messages",
+            "verbose"
+          ],
+          "default": "off",
+          "description": "Traces communication between VS Code and the Backbone language server."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "backbone.showAdapters",
+        "title": "Backbone: Show Adapter Status",
+        "category": "Backbone"
+      },
+      {
+        "command": "backbone.retryAdapters",
+        "title": "Retry Adapter Build",
+        "category": "Backbone",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "backbone.locateToolchain",
+        "title": "Locate Toolchain…",
+        "category": "Backbone",
+        "icon": "$(folder-opened)"
+      }
+    ],
+    "views": {
+      "explorer": [
+        {
+          "id": "backbone.adapters",
+          "name": "Backbone Adapters"
+        }
+      ]
+    },
+    "menus": {
+      "view/title": [
+        {
+          "command": "backbone.retryAdapters",
+          "when": "view == backbone.adapters",
+          "group": "navigation"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "backbone.retryAdapters",
+          "when": "view == backbone.adapters && viewItem =~ /^backbone-adapter-(go|ts|dart)-(failed|missing|built)$/",
+          "group": "inline"
+        },
+        {
+          "command": "backbone.locateToolchain",
+          "when": "view == backbone.adapters && viewItem =~ /^backbone-adapter-(go|ts|dart)-missing$/",
+          "group": "inline"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile && node scripts/build-server.js",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "test": "npm run compile && node --test \"test/*.test.mjs\"",
+    "build:server": "node scripts/build-server.js",
+    "smoke": "node scripts/smoke.mjs",
+    "package": "vsce package --out backbone.vsix"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "^1.85.0",
+    "@vscode/test-electron": "^2.4.0",
+    "@vscode/vsce": "^3.0.0",
+    "typescript": "^5.5.0"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  }
+}

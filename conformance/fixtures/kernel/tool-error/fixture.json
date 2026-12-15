@@ -1,3 +1,5 @@
 {
-  "note": "Partial: a non-template config stops with backbone/config/parser-missing (exit 2), deletes NOTE.md and ir.json, writes evaluation.toolError, and drops the managed config line (\u00a715.2, \u00a73.4). See internal/cli empty tests."
+  "id": "tool-error-cleanup",
+  "spec": "§15.2",
+  "note": "Post-lowering tool error (--severity names the non-ignorable backbone/kernel-fault): exit 2, tool-error evaluation with configHash, ir.json/graph artifacts and NOTE.md absent."
 }

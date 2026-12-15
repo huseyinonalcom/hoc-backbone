@@ -1,32 +1,602 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://hoc.dev/backbone/adapter-protocol.schema.json",
-  "title": "Adapter protocol version 1",
-  "description": "Starter JSON Schema for --describe and the harvest request (Appendix A.6).",
-  "oneOf": [
-    {
-      "title": "describe",
-      "type": "object",
-      "required": ["adapter", "adapterVersion", "protocol", "language", "toolchain"],
+  "$defs": {
+    "AdapterDecl": {
+      "additionalProperties": false,
       "properties": {
-        "adapter": { "type": "string" },
-        "adapterVersion": { "type": "string" },
-        "protocol": { "const": 1 },
-        "language": { "enum": ["ts", "go", "dart"] },
-        "toolchain": { "type": ["object", "null"] }
-      }
+        "boundTo": {
+          "type": "string"
+        },
+        "boundToNested": {},
+        "component": {
+          "const": true
+        },
+        "container": {
+          "type": "string"
+        },
+        "exported": {
+          "type": "boolean"
+        },
+        "member": {
+          "const": true
+        },
+        "name": {
+          "type": "string"
+        },
+        "primitive": {
+          "type": "string"
+        },
+        "propRanges": {},
+        "props": {},
+        "range": {
+          "$ref": "#/$defs/Range"
+        },
+        "tracked": {
+          "$ref": "#/$defs/EntryRef"
+        }
+      },
+      "required": [
+        "name",
+        "primitive",
+        "exported",
+        "range"
+      ],
+      "type": "object"
+    },
+    "AdapterReference": {
+      "additionalProperties": false,
+      "properties": {
+        "chain": {
+          "type": "integer"
+        },
+        "from": {
+          "type": "string"
+        },
+        "fromNested": {},
+        "index": {
+          "type": "integer"
+        },
+        "range": {
+          "$ref": "#/$defs/Range"
+        },
+        "to": {
+          "type": "string"
+        },
+        "via": {
+          "enum": [
+            "call",
+            "reference"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "fromNested",
+        "to",
+        "range",
+        "via",
+        "chain",
+        "index"
+      ],
+      "type": "object"
+    },
+    "Describe": {
+      "additionalProperties": false,
+      "properties": {
+        "adapter": {
+          "type": "string"
+        },
+        "adapterVersion": {
+          "type": "string"
+        },
+        "immutableRoots": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "language": {
+          "enum": [
+            "ts",
+            "go",
+            "dart"
+          ],
+          "type": "string"
+        },
+        "protocol": {
+          "const": 2
+        },
+        "toolchain": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Toolchain"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "adapter",
+        "adapterVersion",
+        "protocol",
+        "language",
+        "toolchain"
+      ],
+      "type": "object"
+    },
+    "EntryRef": {
+      "additionalProperties": false,
+      "properties": {
+        "index": {
+          "type": "integer"
+        },
+        "list": {
+          "const": "trackedTypes"
+        }
+      },
+      "required": [
+        "list",
+        "index"
+      ],
+      "type": "object"
+    },
+    "HarvestRecord": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "members": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "reads": {
+              "items": {
+                "$ref": "#/$defs/Read"
+              },
+              "type": "array"
+            },
+            "record": {
+              "const": "unit"
+            },
+            "uncacheable": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "record",
+            "members",
+            "reads"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "importPath": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "record": {
+              "const": "package"
+            }
+          },
+          "required": [
+            "record",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "contentHash": {
+              "type": "string"
+            },
+            "declarations": {
+              "items": {
+                "$ref": "#/$defs/AdapterDecl"
+              },
+              "type": "array"
+            },
+            "generated": {
+              "type": "boolean"
+            },
+            "imports": {
+              "items": {
+                "$ref": "#/$defs/Import"
+              },
+              "type": "array"
+            },
+            "path": {
+              "type": "string"
+            },
+            "record": {
+              "const": "file"
+            },
+            "references": {
+              "items": {
+                "$ref": "#/$defs/AdapterReference"
+              },
+              "type": "array"
+            },
+            "skipped": {
+              "type": "string"
+            },
+            "unsupported": {
+              "items": {
+                "$ref": "#/$defs/Unsupported"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "record",
+            "path",
+            "contentHash",
+            "generated",
+            "declarations",
+            "references",
+            "imports",
+            "unsupported"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "detail": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "range": {
+              "$ref": "#/$defs/Range"
+            },
+            "record": {
+              "const": "diagnostic"
+            },
+            "syntax": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "record",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "files": {
+              "type": "integer"
+            },
+            "record": {
+              "const": "end"
+            }
+          },
+          "required": [
+            "record",
+            "files"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "HarvestRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "emit": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "language": {
+          "enum": [
+            "ts",
+            "go",
+            "dart"
+          ],
+          "type": "string"
+        },
+        "op": {
+          "const": "harvest"
+        },
+        "overlays": {
+          "items": {
+            "$ref": "#/$defs/Overlay"
+          },
+          "type": "array"
+        },
+        "protocol": {
+          "const": 2
+        },
+        "repoRoot": {
+          "type": "string"
+        },
+        "scope": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "settings": {}
+      },
+      "required": [
+        "protocol",
+        "op",
+        "repoRoot",
+        "language",
+        "scope",
+        "emit",
+        "settings"
+      ],
+      "type": "object"
+    },
+    "Import": {
+      "additionalProperties": false,
+      "properties": {
+        "external": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "range": {
+          "$ref": "#/$defs/Range"
+        },
+        "reexport": {
+          "const": true
+        },
+        "resolved": {
+          "type": "string"
+        },
+        "specifier": {
+          "type": "string"
+        },
+        "typeOnly": {
+          "const": true
+        },
+        "unresolved": {
+          "const": true
+        }
+      },
+      "required": [
+        "file",
+        "range",
+        "specifier"
+      ],
+      "type": "object"
+    },
+    "Overlay": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "text"
+      ],
+      "type": "object"
+    },
+    "ParseError": {
+      "additionalProperties": false,
+      "properties": {
+        "message": {
+          "type": "string"
+        },
+        "range": {
+          "$ref": "#/$defs/Range"
+        }
+      },
+      "required": [
+        "range",
+        "message"
+      ],
+      "type": "object"
+    },
+    "ParseRecord": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "errors": {
+              "items": {
+                "$ref": "#/$defs/ParseError"
+              },
+              "type": "array"
+            },
+            "path": {
+              "type": "string"
+            },
+            "record": {
+              "const": "syntax"
+            },
+            "tree": {}
+          },
+          "required": [
+            "record",
+            "path",
+            "tree",
+            "errors"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "files": {
+              "type": "integer"
+            },
+            "record": {
+              "const": "end"
+            }
+          },
+          "required": [
+            "record",
+            "files"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ParseRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "files": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "op": {
+          "const": "parse"
+        },
+        "protocol": {
+          "const": 2
+        }
+      },
+      "required": [
+        "protocol",
+        "op",
+        "files"
+      ],
+      "type": "object"
+    },
+    "Range": {
+      "additionalProperties": false,
+      "properties": {
+        "end": {
+          "items": false,
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "type": "array"
+        },
+        "start": {
+          "items": false,
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "type": "array"
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "type": "object"
+    },
+    "Read": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "sha256": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "type": "object"
+    },
+    "Toolchain": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ],
+      "type": "object"
+    },
+    "Unsupported": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "range": {
+          "$ref": "#/$defs/Range"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://hoc.dev/backbone/adapter-protocol.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "anyOf": [
+    {
+      "$ref": "#/$defs/Describe"
     },
     {
-      "title": "harvest request",
-      "type": "object",
-      "required": ["protocol", "op", "repoRoot", "language", "scope", "emit", "settings", "typeErrors"],
-      "properties": {
-        "protocol": { "const": 1 },
-        "op": { "const": "harvest" },
-        "scope": { "type": "array", "items": { "type": "string" } },
-        "emit": { "type": "array", "items": { "type": "string" } },
-        "typeErrors": { "enum": ["syntax", "report"] }
-      }
+      "$ref": "#/$defs/HarvestRequest"
+    },
+    {
+      "$ref": "#/$defs/HarvestRecord"
+    },
+    {
+      "$ref": "#/$defs/ParseRequest"
+    },
+    {
+      "$ref": "#/$defs/ParseRecord"
+    },
+    {
+      "$ref": "#/$defs/ParseError"
     }
-  ]
+  ],
+  "title": "BackboneAdapterProtocol",
+  "x-protocol-version": 2
 }

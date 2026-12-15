@@ -1,127 +1,47 @@
-// Package adapterclient is the kernel side of the version-1 adapter protocol (§6.4–§6.5).
+// Package adapterclient is the kernel side of the version-2 adapter protocol (§6.4–§6.5).
 package adapterclient
 
-import "github.com/hoc/backbone/internal/ir"
+import "github.com/huseyinonalcom/hoc-backbone/protocol"
+
+// Wire types are canonical in the shared protocol module; these
+// aliases keep the adapterclient API (and schema-bound JSON tags)
+// unchanged.
 
 // ProtocolVersion is the only protocol major this kernel speaks (§6.5).
-const ProtocolVersion = 1
+const ProtocolVersion = protocol.ProtocolVersion
 
 // Describe is the JSON object printed by `backbone-adapter-<lang> --describe` (§6.4).
-type Describe struct {
-	Adapter        string     `json:"adapter"`
-	AdapterVersion string     `json:"adapterVersion"`
-	Protocol       int        `json:"protocol"`
-	Language       string     `json:"language"`
-	Toolchain      *Toolchain `json:"toolchain"`
-	ImmutableRoots []string   `json:"immutableRoots,omitempty"`
-}
+type Describe = protocol.Describe
 
 // Toolchain is describe.toolchain. Null when the adapter cannot find it.
-type Toolchain struct {
-	Name    string `json:"name"`
-	Version string `json:"version"`
-}
+type Toolchain = protocol.Toolchain
 
 // HarvestRequest is the harvest stdin document (§6.5, A.6).
-type HarvestRequest struct {
-	Protocol   int       `json:"protocol"`
-	Op         string    `json:"op"`
-	RepoRoot   string    `json:"repoRoot"`
-	Language   string    `json:"language"`
-	Scope      []string  `json:"scope"`
-	Emit       []string  `json:"emit"`
-	Settings   any       `json:"settings"`
-	TypeErrors string    `json:"typeErrors"`
-	Overlays   []Overlay `json:"overlays,omitempty"`
-}
+type HarvestRequest = protocol.HarvestRequest
 
 // Overlay is an unsaved LSP buffer (§6.5).
-type Overlay struct {
-	Path string `json:"path"`
-	Text string `json:"text"`
-}
+type Overlay = protocol.Overlay
 
 // HarvestRecord is one NDJSON stdout object. Record discriminates the shape.
-type HarvestRecord struct {
-	Record                 string             `json:"record"`
-	Path                   string             `json:"path,omitempty"`
-	ImportPath             string             `json:"importPath,omitempty"`
-	Name                   string             `json:"name,omitempty"`
-	ContentHash            string             `json:"contentHash,omitempty"`
-	Generated              bool               `json:"generated,omitempty"`
-	Skipped                string             `json:"skipped,omitempty"`
-	Declarations           []AdapterDecl      `json:"declarations,omitempty"`
-	References             []AdapterReference `json:"references,omitempty"`
-	Imports                []ir.Import        `json:"imports,omitempty"`
-	Unsupported            []ir.Unsupported   `json:"unsupported,omitempty"`
-	Members                []string           `json:"members,omitempty"`
-	Reads                  []Read             `json:"reads,omitempty"`
-	Uncacheable            bool               `json:"uncacheable,omitempty"`
-	ID                     string             `json:"id,omitempty"`
-	Range                  *ir.Range          `json:"range,omitempty"`
-	Syntax                 bool               `json:"syntax,omitempty"`
-	Detail                 string             `json:"detail,omitempty"`
-	Files                  int                `json:"files,omitempty"`
-	UnresolvedConstructors []EntryRef         `json:"unresolvedConstructors,omitempty"`
-}
+type HarvestRecord = protocol.HarvestRecord
 
 // AdapterDecl is a file-record declaration (§6.5).
-type AdapterDecl struct {
-	Name          string    `json:"name"`
-	Primitive     string    `json:"primitive"`
-	Exported      bool      `json:"exported"`
-	Range         ir.Range  `json:"range"`
-	Member        bool      `json:"member,omitempty"`
-	Container     string    `json:"container,omitempty"`
-	Component     bool      `json:"component,omitempty"`
-	Constructor   *EntryRef `json:"constructor,omitempty"`
-	Props         any       `json:"props,omitempty"`
-	PropRanges    any       `json:"propRanges,omitempty"`
-	BoundTo       string    `json:"boundTo,omitempty"`
-	BoundToNested any       `json:"boundToNested,omitempty"`
-}
+type AdapterDecl = protocol.AdapterDecl
 
 // AdapterReference is one occurrence (§6.5, §10.4).
-type AdapterReference struct {
-	From       string   `json:"from"`
-	FromNested any      `json:"fromNested"`
-	To         string   `json:"to"`
-	Range      ir.Range `json:"range"`
-	Via        string   `json:"via"`
-	Chain      int      `json:"chain"`
-	Index      int      `json:"index"`
-}
+type AdapterReference = protocol.AdapterReference
 
 // Read is one unit read-set entry (§23).
-type Read struct {
-	Path   string  `json:"path"`
-	SHA256 *string `json:"sha256"`
-}
+type Read = protocol.Read
 
-// EntryRef indexes a constructor, wrapper, or factory entry (§6.5).
-type EntryRef struct {
-	List  string `json:"list"`
-	Index int    `json:"index"`
-}
+// EntryRef indexes a trackedTypes settings entry (§6.5).
+type EntryRef = protocol.EntryRef
 
 // ParseRequest is the TS parse operation (§6.5).
-type ParseRequest struct {
-	Protocol int      `json:"protocol"`
-	Op       string   `json:"op"`
-	Files    []string `json:"files"`
-}
+type ParseRequest = protocol.ParseRequest
 
 // ParseRecord is one parse NDJSON object (§6.5, A.6).
-type ParseRecord struct {
-	Record string       `json:"record"`
-	Path   string       `json:"path,omitempty"`
-	Tree   any          `json:"tree,omitempty"`
-	Errors []ParseError `json:"errors,omitempty"`
-	Files  int          `json:"files,omitempty"`
-}
+type ParseRecord = protocol.ParseRecord
 
 // ParseError is a syntax error from the parse operation.
-type ParseError struct {
-	Range   ir.Range `json:"range"`
-	Message string   `json:"message"`
-}
+type ParseError = protocol.ParseError

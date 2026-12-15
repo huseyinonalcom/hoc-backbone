@@ -1,0 +1,9 @@
+node_modules/
+out/
+bin/
+sources/
+*.vsix
+!backbone.vsix
+.vscode-test/
+.gotmp/
+test/fixture/.backbone/

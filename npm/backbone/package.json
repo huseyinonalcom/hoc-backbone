@@ -1,19 +1,22 @@
 {
   "name": "backbone",
-  "version": "0.0.0-starter",
+  "version": "0.0.1",
   "private": true,
-  "description": "Config types for HOC Backbone (Appendix A.1). The recommended preset is copied from presets/recommended.json at build time.",
+  "description": "Config types for HOC Backbone (Appendix A.1, spec v3.11).",
   "type": "module",
+  "files": [
+    "dist",
+    "schema"
+  ],
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
-    },
-    "./presets/recommended": "./dist/recommended.json"
+    }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && cp ../../presets/recommended.json dist/recommended.json",
+    "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   }
 }

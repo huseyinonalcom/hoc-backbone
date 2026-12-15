@@ -7,17 +7,20 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 
-	"github.com/hoc/backbone/internal/artifacts"
-	"github.com/hoc/backbone/internal/canon"
-	"github.com/hoc/backbone/internal/config"
-	"github.com/hoc/backbone/internal/diagnostics"
-	"github.com/hoc/backbone/internal/exitcode"
-	"github.com/hoc/backbone/internal/graph"
-	"github.com/hoc/backbone/internal/housekeeping"
-	"github.com/hoc/backbone/internal/ir"
-	"github.com/hoc/backbone/internal/root"
-	"github.com/hoc/backbone/internal/stub"
+	"github.com/huseyinonalcom/hoc-backbone/internal/artifacts"
+	"github.com/huseyinonalcom/hoc-backbone/internal/canon"
+	"github.com/huseyinonalcom/hoc-backbone/internal/config"
+	"github.com/huseyinonalcom/hoc-backbone/internal/diagnostics"
+	"github.com/huseyinonalcom/hoc-backbone/internal/exitcode"
+	"github.com/huseyinonalcom/hoc-backbone/internal/graph"
+	"github.com/huseyinonalcom/hoc-backbone/internal/housekeeping"
+	"github.com/huseyinonalcom/hoc-backbone/internal/ir"
+	"github.com/huseyinonalcom/hoc-backbone/internal/mask"
+	"github.com/huseyinonalcom/hoc-backbone/internal/root"
+	"github.com/huseyinonalcom/hoc-backbone/internal/version"
 )
 
 // Request is one CLI invocation after flag parsing.
@@ -31,6 +34,13 @@ type Request struct {
 	FailOn         string
 	Stdout         io.Writer
 	Stderr         io.Writer
+	Severity       []string // --severity <id>=<level|off>
+	Format         string   // "", "text", or "json"
+	File           string   // --file mask filter
+	Node           string   // --node idGlob filter
+	Stale          bool     // ignore list --stale
+	ShowSuppressed bool     // --show-suppressed
+	Rule           string   // ignore list --rule filter
 }
 
 // Run executes the command. Empty configurations finish here. Any other
@@ -46,18 +56,28 @@ func Run(req Request) int {
 	}
 	root, err := rootOf(req)
 	if err != nil {
-		return fail(req, stderr, &diagnostics.ToolError{ID: "backbone/tool/io", Message: err.Error()}, "")
+		return fail(req, stderr, &diagnostics.ToolError{ID: "backbone/tool/io", Message: err.Error()}, "", "", "")
+	}
+	// §16.2: an invalid --file mask is a usage error, not a silently
+	// unfiltered run (the CLI validates too; this guards direct
+	// lifecycle.Run callers).
+	if req.File != "" {
+		if _, merr := mask.Compile(req.File); merr != nil {
+			return fail(req, stderr, &diagnostics.ToolError{
+				ID: "backbone/tool/usage", Message: fmt.Sprintf("--file mask %q is invalid: %v", req.File, merr),
+			}, root, "", "")
+		}
 	}
 	lock, err := housekeeping.Acquire(root, stderr)
 	if err != nil {
-		return fail(req, stderr, &diagnostics.ToolError{ID: "backbone/tool/io", Message: "cannot lock .backbone/lock: " + err.Error()}, "")
+		return fail(req, stderr, &diagnostics.ToolError{ID: "backbone/tool/io", Message: "cannot lock .backbone/lock: " + err.Error()}, "", "", "")
 	}
 	defer lock.Release()
 
 	skip := housekeeping.Skip(req.NoHousekeeping, req.Env)
 	if !skip {
 		if terr := s0(root); terr != nil {
-			return fail(req, stderr, terr, root)
+			return fail(req, stderr, terr, root, "", "")
 		}
 	}
 
@@ -66,28 +86,51 @@ func Run(req Request) int {
 	if terr != nil {
 		if !skip {
 			if merr := dropConfigLine(root); merr != nil {
-				return fail(req, stderr, merr, root)
+				return fail(req, stderr, merr, root, "", "")
 			}
 		}
-		return fail(req, stderr, terr, root)
+		return fail(req, stderr, terr, root, "", "")
+	}
+	if !skip && !loaded.Empty {
+		// §3.4 item 2: a configuration that is no longer empty loses the
+		// generated-config line from the managed block.
+		if merr := dropConfigLine(root); merr != nil {
+			return fail(req, stderr, merr, root, "", "")
+		}
 	}
 	if loaded.Empty {
+		// §15.2/§17: --severity must not name a restricted id. The
+		// empty path rejects here (hash of the empty lowered config,
+		// as emitEmpty records); non-empty runs reject in the
+		// pipeline with the lowered config hash attached.
+		for _, spec := range req.Severity {
+			id, _, found := strings.Cut(spec, "=")
+			if found && diagnostics.RestrictedSeverityID(id) {
+				return fail(req, stderr, &diagnostics.ToolError{
+					ID: "backbone/tool/usage", Message: fmt.Sprintf("--severity must not name restricted id %q", id),
+				}, root, artifacts.ConfigHash([]byte("{}")), "")
+			}
+		}
 		// S2–S10 do not run (§2.3). S11 writes the empty artifacts.
 		if terr := emitEmpty(root, req.Command, loaded, stdout); terr != nil {
-			return fail(req, stderr, terr, root)
+			return fail(req, stderr, terr, root, "", "")
 		}
 		return exitcode.Decide(false, req.FailOn, nil)
 	}
 
-	// TODO(§16.1): S2 harvest (§6), S3 derive (§12), S4 hooks (§19),
-	// S5–S7 codegen (§20), S8 graph (§18), S9 rules (§13), S10 ignore (§14).
-	// TODO(§23): honour req.NoCache once the harvest cache exists.
-	_ = stub.TODO("§16.1", "non-empty lifecycle")
-	return fail(req, stderr, &diagnostics.ToolError{
-		ID:      "backbone/config/parser-missing",
-		Message: "non-empty configuration cannot be lowered in this starter",
-		File:    config.FileName,
-	}, root)
+	// S2–S11 for a non-empty configuration (§16.1). lsp is dispatched
+	// before the lock (it acquires per run).
+	switch req.Command {
+	case "check", "prep", "report", "ir", "ignore":
+		return runNonEmpty(req, root, loaded, stdout, stderr)
+	default:
+		// "lsp" never reaches here from the CLI (pre-dispatched to
+		// lsp.Serve); anything else is not a §16.2 command.
+		return fail(req, stderr, &diagnostics.ToolError{
+			ID:      "backbone/tool/usage",
+			Message: fmt.Sprintf("unknown command %q", req.Command),
+		}, root, "", "")
+	}
 }
 
 func rootOf(req Request) (string, error) {
@@ -102,18 +145,39 @@ func rootOf(req Request) (string, error) {
 	return root.Find(cwd, req.ExplicitRoot)
 }
 
-func fail(req Request, stderr io.Writer, terr *diagnostics.ToolError, root string) int {
+// fail handles a tool error (§15.2): stderr line, artifact cleanup,
+// the tool-error evaluation (configHash only when lowering succeeded,
+// i.e. configHash != ""), and a crash report for backbone/tool/crash.
+// runID is the pipeline run id when one exists; a fresh one is minted
+// otherwise.
+func fail(req Request, stderr io.Writer, terr *diagnostics.ToolError, root, configHash, runID string) int {
 	fmt.Fprintln(stderr, terr.Format())
 	if root != "" {
 		_ = artifacts.CleanToolError(root)
-		if hasEvaluation(req.Command) {
-			runID, err := artifacts.NewRunID()
-			if err == nil {
-				body := ir.ToolErrorBody{ID: terr.ID, Message: terr.Message, File: terr.File, Detail: terr.Detail}
-				ev := ir.ToolEvaluation(runID, body, "")
-				if b, err := canon.MarshalFile(ev); err == nil {
-					_ = artifacts.WriteAtomic(filepath.Join(root, ".backbone", "artifacts", "eval", "evaluation.json"), b)
+		if runID == "" {
+			if id, err := artifacts.NewRunID(); err == nil {
+				runID = id
+			}
+		}
+		if terr.ID == "backbone/tool/crash" && runID != "" {
+			doc := &ir.IR{
+				Meta:   ir.Meta{Kernel: ir.Kernel{Name: "backbone", Version: version.Version}, RunID: runID},
+				Errors: []ir.DocError{{Class: "kernel", ID: terr.ID, File: terr.File, Detail: terr.Message}},
+			}
+			if terr.Line > 0 {
+				col := terr.Col
+				if col < 1 {
+					col = 1
 				}
+				doc.Errors[0].Range = &ir.Range{Start: ir.Pos{terr.Line, col}, End: ir.Pos{terr.Line, col + 1}}
+			}
+			_ = writeCrashReport(root, doc)
+		}
+		if hasEvaluation(req.Command) && runID != "" {
+			body := ir.ToolErrorBody{ID: terr.ID, Message: terr.Message, File: terr.File, Detail: terr.Detail}
+			ev := ir.ToolEvaluation(runID, body, configHash)
+			if b, err := canon.MarshalFile(ev); err == nil {
+				_ = artifacts.WriteAtomic(filepath.Join(root, ".backbone", "artifacts", "eval", "evaluation.json"), b)
 			}
 		}
 	}
@@ -203,7 +267,16 @@ func emitEmpty(root, command string, loaded config.LoadResult, stdout io.Writer)
 		return ioErr(err)
 	}
 	var inputs []ir.Input
-	if loaded.Exists {
+	if loaded.Lowered != nil {
+		// §4.6: every evaluated module, sorted by source.
+		for _, m := range loaded.Lowered.Modules {
+			inputs = append(inputs, ir.Input{SHA256: m.SHA256, Source: m.Source})
+		}
+		sort.Slice(inputs, func(i, j int) bool { return inputs[i].Source < inputs[j].Source })
+		if inputs == nil {
+			inputs = []ir.Input{}
+		}
+	} else if loaded.Exists {
 		inputs = []ir.Input{{
 			SHA256: artifacts.SHA256Hex(loaded.Bytes),
 			Source: config.FileName,
@@ -263,7 +336,7 @@ func ioErr(err error) *diagnostics.ToolError {
 
 func hasEvaluation(command string) bool {
 	switch command {
-	case "check", "prep", "report", "fix", "ignore", "lsp":
+	case "check", "prep", "report", "ignore", "lsp":
 		return true
 	default:
 		return false

@@ -1,0 +1,5 @@
+{
+  "id": "dart-catalog",
+  "spec": "§9.5 catalog",
+  "note": "Protocol 2 harvest request replayed through the bridge; expected.ndjson is the canonical record sequence from the §9.5 analyzer catalog (declarations, references, imports, units, end)."
+}

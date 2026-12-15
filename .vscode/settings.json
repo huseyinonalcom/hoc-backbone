@@ -1,0 +1,21 @@
+{
+  "dart.analysisExcludedFolders": [
+    "binaries/adapters",
+    "editors/vscode/sources",
+    "editors/vscode/bin",
+    "bin",
+    ".gotmp"
+  ],
+  "files.exclude": {
+    "**/binaries/adapters/**": true,
+    "**/editors/vscode/sources/**": true,
+    "**/editors/vscode/bin/**": true,
+    "**/.gotmp/**": true
+  },
+  "search.exclude": {
+    "**/binaries/adapters/**": true,
+    "**/editors/vscode/sources/**": true,
+    "**/editors/vscode/bin/**": true,
+    "**/.gotmp/**": true
+  }
+}

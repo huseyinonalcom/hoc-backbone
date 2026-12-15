@@ -1,143 +1,358 @@
 {
+  "version": 1,
   "areas": [
     {
       "id": "empty-config",
       "dir": "kernel/empty-config",
-      "profile": "core",
-      "spec": "§2.3",
+      "profile": "kernel",
+      "spec": "§2.3, §3.7",
       "status": "implemented",
       "command": ["check"],
-      "files": ["fixture.json"],
-      "expect": { "exitCode": 0, "stdout": "" }
+      "files": [
+        "conformance/fixtures/kernel/empty-config/fixture.json",
+        "conformance/fixtures/kernel/empty-config/README.md"
+      ],
+      "expect": {
+        "exitCode": 0,
+        "stdout": "",
+        "note": true,
+        "artifacts": [
+          { "path": ".backbone/artifacts/eval/evaluation.json", "golden": "expected/evaluation.json" },
+          { "path": ".backbone/artifacts/ir/ir.json", "golden": "expected/ir.json" },
+          { "path": ".backbone/artifacts/graph/graph.mmd", "golden": "expected/graph.mmd" },
+          { "path": ".backbone/artifacts/graph/graph.dot", "golden": "expected/graph.dot" }
+        ]
+      }
     },
     {
-      "id": "recommended-silent",
-      "dir": "kernel/recommended-silent",
-      "profile": "core",
-      "spec": "§24",
-      "status": "fixture-only",
+      "id": "empty-config-prep",
+      "dir": "kernel/empty-config",
+      "profile": "kernel",
+      "spec": "§2.3, §3.7, §16.2",
+      "status": "implemented",
+      "command": ["prep"],
       "files": [
-        "fixture.json",
-        "backbone.config.mts",
-        "src/backbone/define.ts",
-        "src/billing/feature.ts",
-        "src/billing/terms.ts",
-        "src/billing/rows.ts",
-        "src/billing/plans.ts",
-        "src/billing/api.ts"
-      ]
+        "conformance/fixtures/kernel/empty-config/fixture.json",
+        "conformance/fixtures/kernel/empty-config/README.md"
+      ],
+      "expect": {
+        "exitCode": 0,
+        "stdout": "",
+        "note": true,
+        "artifacts": [
+          { "path": ".backbone/artifacts/eval/evaluation.json", "golden": "expected/prep-evaluation.json" }
+        ]
+      }
+    },
+    {
+      "id": "empty-config-report",
+      "dir": "kernel/empty-config",
+      "profile": "kernel",
+      "spec": "§2.3, §3.7, §16.2",
+      "status": "implemented",
+      "command": ["report"],
+      "files": [
+        "conformance/fixtures/kernel/empty-config/fixture.json",
+        "conformance/fixtures/kernel/empty-config/README.md"
+      ],
+      "expect": {
+        "exitCode": 0,
+        "stdout": "",
+        "note": true,
+        "absent": [".backbone/reports"],
+        "artifacts": [
+          { "path": ".backbone/artifacts/eval/evaluation.json", "golden": "expected/report-evaluation.json" }
+        ]
+      }
+    },
+    {
+      "id": "empty-config-ir",
+      "dir": "kernel/empty-config",
+      "profile": "kernel",
+      "spec": "§2.3, §3.7, §16.2",
+      "status": "implemented",
+      "command": ["ir"],
+      "files": [
+        "conformance/fixtures/kernel/empty-config/fixture.json",
+        "conformance/fixtures/kernel/empty-config/README.md"
+      ],
+      "expect": {
+        "exitCode": 0,
+        "stdout": "",
+        "stdoutEqualsArtifact": ".backbone/artifacts/ir/ir.json",
+        "note": true,
+        "artifacts": [
+          { "path": ".backbone/artifacts/ir/ir.json", "golden": "expected/ir-command-ir.json" }
+        ]
+      }
+    },
+    {
+      "id": "empty-config-ignore-list",
+      "dir": "kernel/empty-config",
+      "profile": "kernel",
+      "spec": "§2.3, §3.7, §14.5, §16.2",
+      "status": "implemented",
+      "command": ["ignore", "list"],
+      "files": [
+        "conformance/fixtures/kernel/empty-config/fixture.json",
+        "conformance/fixtures/kernel/empty-config/README.md"
+      ],
+      "expect": {
+        "exitCode": 0,
+        "stdout": "",
+        "note": true,
+        "artifacts": [
+          { "path": ".backbone/artifacts/eval/evaluation.json", "golden": "expected/ignore-evaluation.json" }
+        ]
+      }
+    },
+    {
+      "id": "no-rules-no-results",
+      "dir": "kernel/no-rules",
+      "profile": "kernel",
+      "spec": "§24",
+      "status": "implemented",
+      "command": ["check"],
+      "requires": "ts",
+      "files": [
+        "conformance/fixtures/kernel/no-rules/backbone.config.mts",
+        "conformance/fixtures/kernel/no-rules/src/a.ts",
+        "conformance/fixtures/kernel/no-rules/fixture.json"
+      ],
+      "expect": {
+        "exitCode": 0,
+        "stdout": "- warning backbone/config/no-directories: configuration declares no directories; nothing is scanned\n0 error(s), 1 warning(s), 0 info(s), 0 suppressed\n",
+        "note": true,
+        "artifacts": [
+          { "path": ".backbone/artifacts/eval/evaluation.json", "golden": "expected/evaluation.json" },
+          { "path": ".backbone/artifacts/ir/ir.json", "golden": "expected/ir.json" },
+          { "path": ".backbone/artifacts/graph/graph.json", "golden": "expected/graph.json" },
+          { "path": ".backbone/artifacts/graph/graph.mmd", "golden": "expected/graph.mmd" },
+          { "path": ".backbone/artifacts/graph/graph.dot", "golden": "expected/graph.dot" }
+        ]
+      }
     },
     {
       "id": "helper-collapse",
       "dir": "kernel/helper-collapse",
-      "profile": "core",
-      "spec": "§10.4 §10.5",
-      "status": "fixture-only",
+      "profile": "kernel",
+      "spec": "§10.5",
+      "status": "implemented",
+      "command": ["check"],
       "files": [
-        "fixture.json",
-        "backbone.config.mts",
-        "src/define.ts",
-        "src/a.ts",
-        "src/b.ts",
-        "src/c.ts",
-        "src/helpers.ts"
-      ]
+        "conformance/fixtures/kernel/helper-collapse/backbone.config.mts",
+        "conformance/fixtures/kernel/helper-collapse/go.mod",
+        "conformance/fixtures/kernel/helper-collapse/internal/define/define.go",
+        "conformance/fixtures/kernel/helper-collapse/internal/b/b.go",
+        "conformance/fixtures/kernel/helper-collapse/internal/helpers/helpers.go",
+        "conformance/fixtures/kernel/helper-collapse/internal/a/a.go",
+        "conformance/fixtures/kernel/helper-collapse/internal/c/c.go",
+        "conformance/fixtures/kernel/helper-collapse/fixture.json"
+      ],
+      "expect": {
+        "exitCode": 0,
+        "stdout": "0 error(s), 0 warning(s), 0 info(s), 0 suppressed\n",
+        "artifacts": [
+          { "path": ".backbone/artifacts/ir/ir.json", "golden": "expected/ir.json" },
+          { "path": ".backbone/artifacts/graph/graph.json", "golden": "expected/graph.json" },
+          { "path": ".backbone/artifacts/eval/evaluation.json", "golden": "expected/evaluation.json" }
+        ]
+      }
     },
     {
-      "id": "exit-code-precedence",
-      "dir": "kernel/exit-codes",
-      "profile": "core",
-      "spec": "§15.7",
-      "status": "unit-tested",
-      "files": ["fixture.json"]
+      "id": "helper-collapse-warm-edit",
+      "dir": "kernel/helper-collapse",
+      "profile": "kernel",
+      "spec": "§24, §23",
+      "status": "implemented",
+      "command": ["check"],
+      "files": [
+        "conformance/fixtures/kernel/helper-collapse/backbone.config.mts",
+        "conformance/fixtures/kernel/helper-collapse/go.mod",
+        "conformance/fixtures/kernel/helper-collapse/internal/define/define.go",
+        "conformance/fixtures/kernel/helper-collapse/internal/b/b.go",
+        "conformance/fixtures/kernel/helper-collapse/internal/helpers/helpers.go",
+        "conformance/fixtures/kernel/helper-collapse/internal/a/a.go",
+        "conformance/fixtures/kernel/helper-collapse/internal/c/c.go",
+        "conformance/fixtures/kernel/helper-collapse/warm/internal/helpers/helpers.go"
+      ],
+      "expect": {
+        "exitCode": 0,
+        "stdout": "",
+        "warm": true,
+        "artifacts": [
+          { "path": ".backbone/artifacts/ir/ir.json", "golden": "expected/ir.json" },
+          { "path": ".backbone/artifacts/graph/graph.json", "golden": "expected/graph.json" },
+          { "path": ".backbone/artifacts/eval/evaluation.json", "golden": "expected/evaluation.json" }
+        ]
+      }
+    },
+    {
+      "id": "helper-collapse-warm-delete",
+      "dir": "kernel/helper-collapse",
+      "profile": "kernel",
+      "spec": "§24, §23",
+      "status": "implemented",
+      "command": ["check"],
+      "warmDelete": ["internal/helpers/helpers.go"],
+      "files": [
+        "conformance/fixtures/kernel/helper-collapse/backbone.config.mts",
+        "conformance/fixtures/kernel/helper-collapse/go.mod",
+        "conformance/fixtures/kernel/helper-collapse/internal/define/define.go",
+        "conformance/fixtures/kernel/helper-collapse/internal/b/b.go",
+        "conformance/fixtures/kernel/helper-collapse/internal/helpers/helpers.go",
+        "conformance/fixtures/kernel/helper-collapse/internal/a/a.go",
+        "conformance/fixtures/kernel/helper-collapse/internal/c/c.go"
+      ],
+      "expect": {
+        "exitCode": 0,
+        "stdout": "",
+        "warm": true,
+        "artifacts": [
+          { "path": ".backbone/artifacts/ir/ir.json", "golden": "expected/ir.json" },
+          { "path": ".backbone/artifacts/graph/graph.json", "golden": "expected/graph.json" },
+          { "path": ".backbone/artifacts/eval/evaluation.json", "golden": "expected/evaluation.json" }
+        ]
+      }
     },
     {
       "id": "tool-error-cleanup",
       "dir": "kernel/tool-error",
-      "profile": "core",
+      "profile": "kernel",
       "spec": "§15.2",
-      "status": "partial",
-      "files": ["fixture.json"]
+      "status": "implemented",
+      "command": ["check", "--severity", "backbone/kernel-fault=off"],
+      "files": [
+        "conformance/fixtures/kernel/tool-error/backbone.config.mts",
+        "conformance/fixtures/kernel/tool-error/go.mod",
+        "conformance/fixtures/kernel/tool-error/src/a.go",
+        "conformance/fixtures/kernel/tool-error/fixture.json"
+      ],
+      "expect": {
+        "exitCode": 2,
+        "stdout": "",
+        "stderrContains": "backbone/tool/usage",
+        "absent": [
+          ".backbone/artifacts/ir/ir.json",
+          ".backbone/artifacts/graph/graph.json",
+          ".backbone/artifacts/graph/graph.mmd",
+          ".backbone/artifacts/graph/graph.dot",
+          ".backbone/artifacts/crash",
+          ".backbone/NOTE.md"
+        ],
+        "artifacts": [
+          { "path": ".backbone/artifacts/eval/evaluation.json", "golden": "expected/evaluation.json" }
+        ]
+      }
     },
     {
-      "id": "adapter-harvest-request",
-      "dir": "adapter/ts-harvest",
-      "profile": "core",
-      "spec": "§6.5",
+      "id": "exit-code-precedence",
+      "dir": "kernel/exit-codes",
+      "profile": "kernel",
+      "spec": "§16.3",
       "status": "fixture-only",
-      "files": ["fixture.json", "request.json"]
+      "command": ["check"],
+      "files": [
+        "conformance/fixtures/kernel/exit-codes/fixture.json"
+      ],
+      "expect": {
+        "exitCode": 0,
+        "stdout": ""
+      }
     },
     {
-      "id": "reserved-composite-keys",
-      "dir": "kernel/reserved-keys",
-      "profile": "core",
-      "spec": "§1",
-      "status": "pending",
-      "files": ["fixture.json"]
-    },
-    {
-      "id": "warm-equals-cold",
-      "dir": "kernel/warm-equals-cold",
-      "profile": "core",
-      "spec": "§23",
-      "status": "pending",
-      "files": ["fixture.json"]
+      "id": "ts-harvest",
+      "dir": "adapter/ts-harvest",
+      "profile": "adapter",
+      "spec": "§6.5, Appendix A.6",
+      "status": "implemented-adapter",
+      "requires": "ts",
+      "command": ["ts", "harvest"],
+      "files": [
+        "conformance/fixtures/adapter/ts-harvest/request.json",
+        "conformance/fixtures/adapter/ts-harvest/src/a.ts",
+        "conformance/fixtures/adapter/ts-harvest/fixture.json"
+      ],
+      "expect": {
+        "exitCode": 0,
+        "stdout": ""
+      }
     },
     {
       "id": "emit-independence",
-      "dir": "kernel/emit-independence",
-      "profile": "core",
+      "dir": "adapter/emit-independence",
+      "profile": "adapter",
       "spec": "§6.5",
-      "status": "pending",
-      "files": ["fixture.json"]
+      "status": "implemented-emit",
+      "requires": "ts",
+      "command": ["ts", "harvest"],
+      "files": [
+        "conformance/fixtures/adapter/emit-independence/fixture.json",
+        "conformance/fixtures/adapter/emit-independence/request-all.json",
+        "conformance/fixtures/adapter/emit-independence/request-subset.json",
+        "conformance/fixtures/adapter/emit-independence/src/a.ts",
+        "conformance/fixtures/adapter/emit-independence/src/b.ts"
+      ],
+      "expect": {
+        "exitCode": 0,
+        "stdout": ""
+      }
     },
     {
-      "id": "no-implicit-rules",
-      "dir": "kernel/no-implicit-rules",
-      "profile": "core",
-      "spec": "§24",
-      "status": "pending",
-      "files": ["fixture.json"]
-    },
-    {
-      "id": "hooks",
-      "dir": "hooks/control-lines",
-      "profile": "hooks",
-      "spec": "§19",
-      "status": "pending",
-      "files": ["fixture.json"]
-    },
-    {
-      "id": "codegen-core",
-      "dir": "codegen/catalog-json",
-      "profile": "codegen-core",
-      "spec": "§20",
-      "status": "pending",
-      "files": ["fixture.json"]
-    },
-    {
-      "id": "lsp",
+      "id": "lsp-startup",
       "dir": "lsp/startup",
       "profile": "lsp",
       "spec": "§22.3",
-      "status": "pending",
-      "files": ["fixture.json"]
+      "status": "implemented-lsp",
+      "command": ["lsp"],
+      "files": [
+        "conformance/fixtures/lsp/startup/fixture.json",
+        "conformance/fixtures/lsp/startup/script.json",
+        "conformance/fixtures/lsp/startup/go.mod",
+        "conformance/fixtures/lsp/startup/backbone.config.mts",
+        "conformance/fixtures/lsp/startup/src/a.go",
+        "conformance/fixtures/lsp/startup/expected.ndjson"
+      ],
+      "expect": {
+        "exitCode": 0,
+        "stdout": ""
+      }
     },
     {
-      "id": "runtime",
+      "id": "dart-catalog",
+      "dir": "adapter/dart-catalog",
+      "profile": "adapter",
+      "spec": "Part III catalogs",
+      "status": "implemented-adapter",
+      "requires": "dart",
+      "command": ["dart", "harvest"],
+      "files": [
+        "conformance/fixtures/adapter/dart-catalog/fixture.json",
+        "conformance/fixtures/adapter/dart-catalog/request.json",
+        "conformance/fixtures/adapter/dart-catalog/lib/main.dart",
+        "conformance/fixtures/adapter/dart-catalog/expected.ndjson"
+      ],
+      "expect": {
+        "exitCode": 0,
+        "stdout": ""
+      }
+    },
+    {
+      "id": "runtime-call-effect",
       "dir": "runtime/call-effect",
       "profile": "runtime",
-      "spec": "RT5 RT6",
-      "status": "pending",
-      "files": ["fixture.json", "scenario.json"]
-    },
-    {
-      "id": "dart",
-      "dir": "dart/catalog-deferred",
-      "profile": "dart",
-      "spec": "§6.6 §9.5",
-      "status": "pending",
-      "files": ["fixture.json"]
+      "spec": "RT4, RT5, RT6",
+      "status": "implemented-runtime",
+      "command": ["node", "scenario-runner.mjs"],
+      "files": [
+        "conformance/fixtures/runtime/call-effect/fixture.json",
+        "conformance/fixtures/runtime/call-effect/scenario.json",
+        "conformance/fixtures/runtime/call-effect/expected.json"
+      ],
+      "expect": {
+        "exitCode": 0,
+        "stdout": ""
+      }
     }
   ]
 }

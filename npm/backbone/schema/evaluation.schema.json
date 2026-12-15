@@ -1,0 +1,377 @@
+{
+  "$defs": {
+    "AdapterInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "adapter": {
+          "type": "string"
+        },
+        "adapterVersion": {
+          "type": "string"
+        },
+        "language": {
+          "enum": [
+            "ts",
+            "go",
+            "dart"
+          ],
+          "type": "string"
+        },
+        "protocol": {
+          "type": "integer"
+        },
+        "toolchain": {
+          "$ref": "#/$defs/Toolchain"
+        }
+      },
+      "required": [
+        "language",
+        "adapter",
+        "adapterVersion",
+        "protocol"
+      ],
+      "type": "object"
+    },
+    "EdgeRef": {
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "sources": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "kind",
+        "sources"
+      ],
+      "type": "object"
+    },
+    "EvalMeta": {
+      "additionalProperties": false,
+      "properties": {
+        "adapters": {
+          "items": {
+            "$ref": "#/$defs/AdapterInfo"
+          },
+          "type": "array"
+        },
+        "kernel": {
+          "$ref": "#/$defs/Kernel"
+        },
+        "runId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kernel",
+        "adapters",
+        "runId"
+      ],
+      "type": "object"
+    },
+    "Evaluation": {
+      "additionalProperties": false,
+      "properties": {
+        "configHash": {
+          "type": "string"
+        },
+        "ignoreStatus": {
+          "items": {
+            "$ref": "#/$defs/IgnoreStatus"
+          },
+          "type": "array"
+        },
+        "irVersion": {
+          "const": "1.0"
+        },
+        "meta": {
+          "$ref": "#/$defs/EvalMeta"
+        },
+        "results": {
+          "items": {
+            "$ref": "#/$defs/Result"
+          },
+          "type": "array"
+        },
+        "summary": {
+          "$ref": "#/$defs/Summary"
+        },
+        "suppressed": {
+          "items": {
+            "$ref": "#/$defs/Result"
+          },
+          "type": "array"
+        },
+        "toolError": {
+          "$ref": "#/$defs/ToolErrorBody"
+        }
+      },
+      "required": [
+        "irVersion",
+        "results",
+        "suppressed",
+        "ignoreStatus",
+        "summary",
+        "meta"
+      ],
+      "type": "object"
+    },
+    "IgnoreStatus": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "matched": {
+          "type": "integer"
+        },
+        "status": {
+          "enum": [
+            "used",
+            "stale",
+            "unreachable"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "status",
+        "matched"
+      ],
+      "type": "object"
+    },
+    "Kernel": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "const": "backbone"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ],
+      "type": "object"
+    },
+    "Range": {
+      "additionalProperties": false,
+      "properties": {
+        "end": {
+          "items": false,
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "type": "array"
+        },
+        "start": {
+          "items": false,
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "type": "array"
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "type": "object"
+    },
+    "Result": {
+      "additionalProperties": false,
+      "properties": {
+        "backbone-id": {
+          "type": "string"
+        },
+        "class": {
+          "enum": [
+            "rule",
+            "hook",
+            "brokenCode",
+            "kernelFault",
+            "diagnostic"
+          ],
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        },
+        "data": {},
+        "declaration": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "edge": {
+          "$ref": "#/$defs/EdgeRef"
+        },
+        "file": {
+          "type": "string"
+        },
+        "ignoreIds": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "message": {
+          "type": "string"
+        },
+        "originalSeverity": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ],
+          "type": "string"
+        },
+        "range": {
+          "$ref": "#/$defs/Range"
+        },
+        "ruleId": {
+          "type": "string"
+        },
+        "severity": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ],
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/$defs/Target"
+        }
+      },
+      "required": [
+        "ruleId",
+        "code",
+        "class",
+        "severity",
+        "message"
+      ],
+      "type": "object"
+    },
+    "Summary": {
+      "additionalProperties": false,
+      "properties": {
+        "error": {
+          "type": "integer"
+        },
+        "info": {
+          "type": "integer"
+        },
+        "suppressed": {
+          "type": "integer"
+        },
+        "warning": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "error",
+        "info",
+        "suppressed",
+        "warning"
+      ],
+      "type": "object"
+    },
+    "Target": {
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "ToolErrorBody": {
+      "additionalProperties": false,
+      "properties": {
+        "detail": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "range": {
+          "$ref": "#/$defs/Range"
+        }
+      },
+      "required": [
+        "id",
+        "message"
+      ],
+      "type": "object"
+    },
+    "Toolchain": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://hoc.dev/backbone/evaluation.schema.json",
+  "$ref": {
+    "$ref": "#/$defs/Evaluation"
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "BackboneEvaluation"
+}

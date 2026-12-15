@@ -10,3 +10,16 @@ coverage/
 .dart_tool/
 .packages
 pubspec.lock
+/.gocache
+/.gotmp
+# >>> backbone (managed) >>>
+.backbone/
+backbone.config.mts
+# <<< backbone (managed) <<<
+/.npm-cache
+/adapters/go/.gocache
+temp/
+# Release trees: kernel and bridge binaries are versioned per platform;
+# adapter payloads under binaries/adapters/ are built locally (make binaries).
+/binaries/adapters/
+/adapters/.gotmp
