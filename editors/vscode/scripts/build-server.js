@@ -192,13 +192,19 @@ function buildOne(platform, arch) {
   fs.mkdirSync(outDir, { recursive: true });
   const out = path.join(outDir, `backbone${exe}`);
   console.log(`building ${platform}-${arch} -> ${path.relative(repoRoot, out)}`);
+  // Go requires GOTMPDIR to already exist; tests mkdir .gotmp, a fresh
+  // checkout does not, so packaging creates it before go build.
+  const goTmp = process.env.GOTMPDIR || path.join(repoRoot, ".gotmp");
+  const goCache = process.env.GOCACHE || path.join(repoRoot, ".gotmp", ".gocache");
+  fs.mkdirSync(goTmp, { recursive: true });
+  fs.mkdirSync(goCache, { recursive: true });
   const env = {
     ...process.env,
     CGO_ENABLED: "0",
     GOOS: goos,
     GOARCH: goarch,
-    GOTMPDIR: process.env.GOTMPDIR || path.join(repoRoot, ".gotmp"),
-    GOCACHE: process.env.GOCACHE || path.join(repoRoot, ".gotmp", ".gocache"),
+    GOTMPDIR: goTmp,
+    GOCACHE: goCache,
   };
   goBuild(repoRoot, out, "./cmd/backbone", env);
   goBuild(

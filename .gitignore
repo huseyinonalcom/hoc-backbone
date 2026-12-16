@@ -23,3 +23,5 @@ temp/
 # adapter payloads under binaries/adapters/ are built locally (make binaries).
 /binaries/adapters/
 /adapters/.gotmp
+editors/.DS_Store
+.DS_Store
