@@ -16,6 +16,8 @@ pubspec.lock
 .backbone/
 backbone.config.mts
 # <<< backbone (managed) <<<
+# Conformance fixtures check in their own configs.
+!conformance/fixtures/**/backbone.config.mts
 /.npm-cache
 /adapters/go/.gocache
 temp/

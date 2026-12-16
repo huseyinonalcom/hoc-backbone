@@ -1,0 +1,5 @@
+{
+  "id": "callable-rules-ts",
+  "spec": "§6.6, §7.2 R4, §10.3, §13.3",
+  "note": "The same anonymous caller of restricted sits in a tracked Functionality node and in an exported primitive function. only-tracked allows the tracked caller; ban-callers rejects every caller, including the tracked one."
+}

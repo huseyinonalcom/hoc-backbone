@@ -338,6 +338,215 @@
       }
     },
     {
+      "id": "go-callables",
+      "dir": "adapter/go-callables",
+      "profile": "adapter",
+      "spec": "§7.2 R4, §10.3, §10.4",
+      "status": "implemented-adapter",
+      "command": ["go", "harvest"],
+      "files": [
+        "conformance/fixtures/adapter/go-callables/fixture.json",
+        "conformance/fixtures/adapter/go-callables/request.json",
+        "conformance/fixtures/adapter/go-callables/go.mod",
+        "conformance/fixtures/adapter/go-callables/internal/app/app.go",
+        "conformance/fixtures/adapter/go-callables/expected.ndjson"
+      ],
+      "expect": {
+        "exitCode": 0,
+        "stdout": ""
+      }
+    },
+    {
+      "id": "ts-callables",
+      "dir": "adapter/ts-callables",
+      "profile": "adapter",
+      "spec": "§7.2 R1–R4, §7.3, §10.3, §10.4",
+      "status": "implemented-adapter",
+      "requires": "ts",
+      "command": ["ts", "harvest"],
+      "files": [
+        "conformance/fixtures/adapter/ts-callables/fixture.json",
+        "conformance/fixtures/adapter/ts-callables/request.json",
+        "conformance/fixtures/adapter/ts-callables/tsconfig.json",
+        "conformance/fixtures/adapter/ts-callables/src/callables.ts",
+        "conformance/fixtures/adapter/ts-callables/expected.ndjson"
+      ],
+      "expect": {
+        "exitCode": 0,
+        "stdout": ""
+      }
+    },
+    {
+      "id": "dart-callables",
+      "dir": "adapter/dart-callables",
+      "profile": "adapter",
+      "spec": "§9.5, §7.2 R4, §10.3, §10.4",
+      "status": "implemented-adapter",
+      "requires": "dart",
+      "command": ["dart", "harvest"],
+      "files": [
+        "conformance/fixtures/adapter/dart-callables/fixture.json",
+        "conformance/fixtures/adapter/dart-callables/request.json",
+        "conformance/fixtures/adapter/dart-callables/pubspec.yaml",
+        "conformance/fixtures/adapter/dart-callables/lib/callables.dart",
+        "conformance/fixtures/adapter/dart-callables/expected.ndjson"
+      ],
+      "expect": {
+        "exitCode": 0,
+        "stdout": ""
+      }
+    },
+    {
+      "id": "callable-rules-go",
+      "dir": "kernel/callable-rules-go",
+      "profile": "kernel",
+      "spec": "§7.2 R4, §10.3, §13.3",
+      "status": "implemented",
+      "command": ["check"],
+      "files": [
+        "conformance/fixtures/kernel/callable-rules-go/fixture.json",
+        "conformance/fixtures/kernel/callable-rules-go/backbone.config.mts",
+        "conformance/fixtures/kernel/callable-rules-go/go.mod",
+        "conformance/fixtures/kernel/callable-rules-go/src/define/define.go",
+        "conformance/fixtures/kernel/callable-rules-go/src/restricted/restricted.go",
+        "conformance/fixtures/kernel/callable-rules-go/src/tracked/tracked.go",
+        "conformance/fixtures/kernel/callable-rules-go/src/plain/plain.go"
+      ],
+      "expect": {
+        "exitCode": 1,
+        "stdout": "src/plain/plain.go:7:21 error ban-callers: 'decl:src/restricted/restricted.go#Gate.Restricted' cannot be called.\nsrc/plain/plain.go:7:21 error only-tracked: 'decl:src/restricted/restricted.go#Gate.Restricted' may only be called from Fn.\nsrc/tracked/tracked.go:11:21 error ban-callers: 'decl:src/restricted/restricted.go#Gate.Restricted' cannot be called.\n3 error(s), 0 warning(s), 0 info(s), 0 suppressed\n",
+        "artifacts": [
+          { "path": ".backbone/artifacts/ir/ir.json", "golden": "expected/ir.json" },
+          { "path": ".backbone/artifacts/eval/evaluation.json", "golden": "expected/evaluation.json" }
+        ]
+      }
+    },
+    {
+      "id": "callable-rules-ts",
+      "dir": "kernel/callable-rules-ts",
+      "profile": "kernel",
+      "spec": "§6.6, §7.2 R4, §10.3, §13.3",
+      "status": "implemented",
+      "requires": "ts",
+      "command": ["check"],
+      "files": [
+        "conformance/fixtures/kernel/callable-rules-ts/fixture.json",
+        "conformance/fixtures/kernel/callable-rules-ts/backbone.config.mts",
+        "conformance/fixtures/kernel/callable-rules-ts/tsconfig.json",
+        "conformance/fixtures/kernel/callable-rules-ts/src/define.ts",
+        "conformance/fixtures/kernel/callable-rules-ts/src/app.ts"
+      ],
+      "expect": {
+        "exitCode": 1,
+        "stdout": "src/app.ts:8:5 error ban-callers: 'decl:src/app.ts#restricted' cannot be called.\nsrc/app.ts:14:5 error ban-callers: 'decl:src/app.ts#restricted' cannot be called.\nsrc/app.ts:14:5 error only-tracked: 'decl:src/app.ts#restricted' may only be called from Functionality.\n3 error(s), 0 warning(s), 0 info(s), 0 suppressed\n",
+        "artifacts": [
+          { "path": ".backbone/artifacts/ir/ir.json", "golden": "expected/ir.json" },
+          { "path": ".backbone/artifacts/eval/evaluation.json", "golden": "expected/evaluation.json" }
+        ]
+      }
+    },
+    {
+      "id": "callable-rules-dart",
+      "dir": "kernel/callable-rules-dart",
+      "profile": "kernel",
+      "spec": "§7.5, §7.2 R4, §10.3, §13.3",
+      "status": "implemented",
+      "requires": "dart",
+      "command": ["check"],
+      "files": [
+        "conformance/fixtures/kernel/callable-rules-dart/fixture.json",
+        "conformance/fixtures/kernel/callable-rules-dart/backbone.config.mts",
+        "conformance/fixtures/kernel/callable-rules-dart/pubspec.yaml",
+        "conformance/fixtures/kernel/callable-rules-dart/lib/app.dart"
+      ],
+      "expect": {
+        "exitCode": 1,
+        "stdout": "lib/app.dart:5:5 error ban-callers: 'decl:lib/app.dart#_restricted' cannot be called.\nlib/app.dart:11:5 error ban-callers: 'decl:lib/app.dart#_restricted' cannot be called.\nlib/app.dart:11:5 error only-public: 'decl:lib/app.dart#_restricted' may only be called from Public.\nlib/app.dart:16:3 error ban-callers: 'decl:lib/app.dart#_helper' cannot be called.\n4 error(s), 0 warning(s), 0 info(s), 0 suppressed\n",
+        "artifacts": [
+          { "path": ".backbone/artifacts/ir/ir.json", "golden": "expected/ir.json" },
+          { "path": ".backbone/artifacts/eval/evaluation.json", "golden": "expected/evaluation.json" }
+        ]
+      }
+    },
+    {
+      "id": "callable-crossfile-go",
+      "dir": "kernel/callable-crossfile-go",
+      "profile": "kernel",
+      "spec": "§7.5, §23, §24",
+      "status": "implemented",
+      "command": ["check"],
+      "files": [
+        "conformance/fixtures/kernel/callable-crossfile-go/fixture.json",
+        "conformance/fixtures/kernel/callable-crossfile-go/backbone.config.mts",
+        "conformance/fixtures/kernel/callable-crossfile-go/go.mod",
+        "conformance/fixtures/kernel/callable-crossfile-go/src/define/define.go",
+        "conformance/fixtures/kernel/callable-crossfile-go/src/restricted/restricted.go",
+        "conformance/fixtures/kernel/callable-crossfile-go/src/app/app.go",
+        "conformance/fixtures/kernel/callable-crossfile-go/warm/src/define/define.go"
+      ],
+      "expect": {
+        "exitCode": 0,
+        "stdout": "",
+        "warm": true,
+        "artifacts": [
+          { "path": ".backbone/artifacts/ir/ir.json", "golden": "expected/ir.json" },
+          { "path": ".backbone/artifacts/eval/evaluation.json", "golden": "expected/evaluation.json" }
+        ]
+      }
+    },
+    {
+      "id": "callable-crossfile-ts",
+      "dir": "kernel/callable-crossfile-ts",
+      "profile": "kernel",
+      "spec": "§6.6, §23, §24",
+      "status": "implemented",
+      "requires": "ts",
+      "command": ["check"],
+      "files": [
+        "conformance/fixtures/kernel/callable-crossfile-ts/fixture.json",
+        "conformance/fixtures/kernel/callable-crossfile-ts/backbone.config.mts",
+        "conformance/fixtures/kernel/callable-crossfile-ts/tsconfig.json",
+        "conformance/fixtures/kernel/callable-crossfile-ts/src/define.ts",
+        "conformance/fixtures/kernel/callable-crossfile-ts/src/app.ts",
+        "conformance/fixtures/kernel/callable-crossfile-ts/warm/src/define.ts"
+      ],
+      "expect": {
+        "exitCode": 0,
+        "stdout": "",
+        "warm": true,
+        "artifacts": [
+          { "path": ".backbone/artifacts/ir/ir.json", "golden": "expected/ir.json" },
+          { "path": ".backbone/artifacts/eval/evaluation.json", "golden": "expected/evaluation.json" }
+        ]
+      }
+    },
+    {
+      "id": "callable-crossfile-dart",
+      "dir": "kernel/callable-crossfile-dart",
+      "profile": "kernel",
+      "spec": "§9.5, §23, §24",
+      "status": "implemented",
+      "requires": "dart",
+      "command": ["check"],
+      "files": [
+        "conformance/fixtures/kernel/callable-crossfile-dart/fixture.json",
+        "conformance/fixtures/kernel/callable-crossfile-dart/backbone.config.mts",
+        "conformance/fixtures/kernel/callable-crossfile-dart/pubspec.yaml",
+        "conformance/fixtures/kernel/callable-crossfile-dart/lib/target.dart",
+        "conformance/fixtures/kernel/callable-crossfile-dart/lib/app.dart",
+        "conformance/fixtures/kernel/callable-crossfile-dart/warm/lib/target.dart"
+      ],
+      "expect": {
+        "exitCode": 0,
+        "stdout": "",
+        "warm": true,
+        "artifacts": [
+          { "path": ".backbone/artifacts/ir/ir.json", "golden": "expected/ir.json" },
+          { "path": ".backbone/artifacts/eval/evaluation.json", "golden": "expected/evaluation.json" }
+        ]
+      }
+    },
+    {
       "id": "runtime-call-effect",
       "dir": "runtime/call-effect",
       "profile": "runtime",

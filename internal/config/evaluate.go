@@ -29,9 +29,9 @@ type ModuleInfo struct {
 type EvalResult struct {
 	Value     any // plain JSON-ish value of the root default export
 	Modules   []ModuleInfo
-	Identity  map[uintptr]string // object identity -> "<source>#<binding>" (§5.5)
+	Identity  map[uintptr]string   // object identity -> "<source>#<binding>" (§5.5)
 	Order     map[uintptr][]string // object identity -> declaration key order (§5.2)
-	Positions map[uintptr]SrcPos // object/array identity -> literal start (§15.2 reporting)
+	Positions map[uintptr]SrcPos   // object/array identity -> literal start (§15.2 reporting)
 }
 
 // SrcPos is a 1-based source position in a config module.
@@ -81,10 +81,10 @@ type evalError struct {
 func (e *evalError) Error() string { return e.id + ": " + e.msg }
 
 type evaluator struct {
-	root     string
-	byPath   map[string]*evalModule
-	bySource map[string]*evalModule
-	modules  []ModuleInfo
+	root      string
+	byPath    map[string]*evalModule
+	bySource  map[string]*evalModule
+	modules   []ModuleInfo
 	identity  map[uintptr]string
 	order     map[uintptr][]string
 	positions map[uintptr]SrcPos
@@ -188,19 +188,30 @@ func EvaluateConfigOverlays(root string, overlays map[string][]byte) (*EvalResul
 }
 
 func displayPath(root, realPath string) string {
-	rel, err := filepath.Rel(root, realPath)
+	rel, err := filepath.Rel(canonicalPath(root), canonicalPath(realPath))
 	if err == nil && !strings.HasPrefix(rel, "..") {
 		return filepath.ToSlash(rel)
 	}
 	return sourceIDFor(root, realPath)
 }
 
+// canonicalPath resolves symlinks so a repo root reached through an
+// alias (/tmp, /var/folders) still compares equal to a module's real
+// path. Module resolution already identifies files by real path (§4.4).
+func canonicalPath(p string) string {
+	if real, err := filepath.EvalSymlinks(p); err == nil {
+		return real
+	}
+	return p
+}
+
 func sourceIDFor(root, realPath string) string {
+	realPath = canonicalPath(realPath)
 	slash := filepath.ToSlash(realPath)
 	if rel, ok := underNodeModules(slash); ok {
 		return rel
 	}
-	rel, err := filepath.Rel(root, realPath)
+	rel, err := filepath.Rel(canonicalPath(root), realPath)
 	if err == nil && !strings.HasPrefix(filepath.ToSlash(rel), "../") && rel != ".." {
 		return filepath.ToSlash(rel)
 	}

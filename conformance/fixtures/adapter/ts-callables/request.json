@@ -1,0 +1,10 @@
+{
+  "protocol": 2,
+  "op": "harvest",
+  "language": "ts",
+  "repoRoot": "__REPO_ROOT__",
+  "scope": ["src/callables.ts"],
+  "emit": ["src/callables.ts"],
+  "settings": { "trackedTypes": [] },
+  "buildContext": {}
+}

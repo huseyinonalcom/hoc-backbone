@@ -128,7 +128,7 @@ func lowerEvaluated(root string, res *EvalResult) (*Lowered, error) {
 	if rootSource == "" {
 		rootSource = FileName
 	}
-	sources := captureSources(plain, res.Identity, rootSource)
+	sources := captureSources(plain, res.Identity)
 
 	// Working copy without x- keys.
 	work := map[string]any{}
@@ -230,7 +230,7 @@ func plainToStruct(v any, out any) error {
 // captureSources walks the plain root value and records, for every
 // identified item path, its identity-tracked source (§5.5). Paths mirror
 // the JSON shape: rules[0], directories[1], nodeTypes.go.api.Feature.
-func captureSources(plain map[string]any, identity map[uintptr]string, rootSource string) map[string]string {
+func captureSources(plain map[string]any, identity map[uintptr]string) map[string]string {
 	out := map[string]string{}
 	var walk func(path string, v any)
 	walk = func(path string, v any) {
