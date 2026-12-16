@@ -17,7 +17,7 @@ make build
 make test
 ```
 
-`make build` stages one self-contained tree:
+`make build` runs `build-client` (kernel, bridge, and extension) and `build-adapters` in order. It stages one self-contained tree:
 
 ```
 bin/

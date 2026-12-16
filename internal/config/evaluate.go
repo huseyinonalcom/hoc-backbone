@@ -27,10 +27,47 @@ type ModuleInfo struct {
 
 // EvalResult is the evaluated root config plus provenance.
 type EvalResult struct {
-	Value    any // plain JSON-ish value of the root default export
-	Modules  []ModuleInfo
-	Identity map[uintptr]string // object identity -> "<source>#<binding>" (§5.5)
-	Order    map[uintptr][]string // object identity -> declaration key order (§5.2)
+	Value     any // plain JSON-ish value of the root default export
+	Modules   []ModuleInfo
+	Identity  map[uintptr]string // object identity -> "<source>#<binding>" (§5.5)
+	Order     map[uintptr][]string // object identity -> declaration key order (§5.2)
+	Positions map[uintptr]SrcPos // object/array identity -> literal start (§15.2 reporting)
+}
+
+// SrcPos is a 1-based source position in a config module.
+type SrcPos struct {
+	File string
+	Line int
+	Col  int
+}
+
+// missingVal is the sentinel substituted for a failed property
+// access or unbound name during evaluation. The failure is
+// collected for reporting; the sentinel propagates silently (any
+// further access yields the sentinel) so one pass reports every
+// missing reference instead of stopping at the first. It never
+// reaches a successful load: collected errors fail the load.
+type missingVal struct{}
+
+func (missingVal) MarshalJSON() ([]byte, error) { return []byte("null"), nil }
+
+var missingSentinel = missingVal{}
+
+// multiEvalError carries every collected missing-reference error
+// from one evaluation pass, in source order.
+type multiEvalError struct {
+	errs []*evalError
+}
+
+func (e *multiEvalError) Error() string {
+	if len(e.errs) == 0 {
+		return "backbone/config/not-static: missing references"
+	}
+	msg := e.errs[0].Error()
+	if len(e.errs) > 1 {
+		msg += " (and " + strconv.Itoa(len(e.errs)-1) + " more)"
+	}
+	return msg
 }
 
 // evalError is a static-evaluation failure with a §25 id.
@@ -48,8 +85,44 @@ type evaluator struct {
 	byPath   map[string]*evalModule
 	bySource map[string]*evalModule
 	modules  []ModuleInfo
-	identity map[uintptr]string
-	order    map[uintptr][]string
+	identity  map[uintptr]string
+	order     map[uintptr][]string
+	positions map[uintptr]SrcPos
+	// missing collects failed property accesses and unbound
+	// names in evaluation order; evaluation continues with the
+	// sentinel so every missing reference is reported at once.
+	missing []*evalError
+	// overlays holds editor buffer contents by cleaned absolute
+	// path (and symlink-resolved alias) for modules whose on-disk
+	// bytes are stale; loadModule prefers them over disk (§22.3
+	// file-local runs over the config document itself).
+	overlays map[string][]byte
+}
+
+// normalizeOverlays keys overlay buffers by cleaned absolute path
+// and, when resolvable, by symlink-resolved real path, matching
+// the keys loadModule looks up.
+func normalizeOverlays(overlays map[string][]byte) map[string][]byte {
+	if len(overlays) == 0 {
+		return nil
+	}
+	out := make(map[string][]byte, len(overlays)*2)
+	for p, b := range overlays {
+		key := filepath.Clean(p)
+		out[key] = b
+		if real, err := filepath.EvalSymlinks(key); err == nil {
+			out[real] = b
+		}
+	}
+	return out
+}
+
+func (ev *evaluator) overlayBytes(realPath string) ([]byte, bool) {
+	if ev.overlays == nil {
+		return nil, false
+	}
+	b, ok := ev.overlays[realPath]
+	return b, ok
 }
 
 type evalModule struct {
@@ -70,12 +143,21 @@ func identityKey(v any) uintptr {
 
 // EvaluateConfig statically evaluates root/backbone.config.mts (§4.2).
 func EvaluateConfig(root string) (*EvalResult, error) {
+	return EvaluateConfigOverlays(root, nil)
+}
+
+// EvaluateConfigOverlays is EvaluateConfig with editor buffer
+// overlays (§22.3): modules present in overlays (keyed by absolute
+// path) evaluate from the buffer bytes instead of disk.
+func EvaluateConfigOverlays(root string, overlays map[string][]byte) (*EvalResult, error) {
 	ev := &evaluator{
-		root:     root,
-		byPath:   map[string]*evalModule{},
-		bySource: map[string]*evalModule{},
-		identity: map[uintptr]string{},
-		order:    map[uintptr][]string{},
+		root:      root,
+		byPath:    map[string]*evalModule{},
+		bySource:  map[string]*evalModule{},
+		identity:  map[uintptr]string{},
+		order:     map[uintptr][]string{},
+		positions: map[uintptr]SrcPos{},
+		overlays:  normalizeOverlays(overlays),
 	}
 	// Key the root by its real path (§4.3: resolution follows
 	// symlinks; two specifiers resolving to the same real path are
@@ -92,7 +174,17 @@ func EvaluateConfig(root string) (*EvalResult, error) {
 	if !ok {
 		return nil, &evalError{id: "backbone/config/not-static", msg: "root module has no default export", file: FileName}
 	}
-	return &EvalResult{Value: def, Modules: ev.modules, Identity: ev.identity, Order: ev.order}, nil
+	res := &EvalResult{
+		Value: def, Modules: ev.modules, Identity: ev.identity,
+		Order: ev.order, Positions: ev.positions,
+	}
+	if len(ev.missing) > 0 {
+		// The value is still returned: lowering runs on it so
+		// validation errors (for example directories modes)
+		// report in the same pass instead of waiting a round.
+		return res, &multiEvalError{errs: ev.missing}
+	}
+	return res, nil
 }
 
 func displayPath(root, realPath string) string {
@@ -183,7 +275,11 @@ func (ev *evaluator) loadModule(realPath, display string) (*evalModule, error) {
 		}
 		return m, nil
 	}
-	raw, err := os.ReadFile(realPath)
+	raw, fromOverlay := ev.overlayBytes(realPath)
+	var err error
+	if !fromOverlay {
+		raw, err = os.ReadFile(realPath)
+	}
 	if err != nil {
 		return nil, &evalError{id: "backbone/config/import-not-found", msg: "cannot read " + display + ": " + err.Error(), file: display}
 	}

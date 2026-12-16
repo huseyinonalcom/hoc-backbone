@@ -4,9 +4,14 @@
   "description": "Structural analysis for Go, TypeScript, and Dart repositories, powered by the Backbone language server.",
   "version": "0.0.1",
   "publisher": "hoc-backbone",
+  "license": "UNLICENSED",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/huseyinonalcom/hoc-backbone.git"
+  },
   "icon": "icon.png",
   "engines": {
-    "vscode": "^1.85.0"
+    "vscode": "^1.150.0"
   },
   "categories": [
     "Linters"
@@ -75,6 +80,11 @@
         "title": "Locate Toolchain…",
         "category": "Backbone",
         "icon": "$(folder-opened)"
+      },
+      {
+        "command": "backbone.trackSignature",
+        "title": "Track Functions With This Signature",
+        "category": "Backbone"
       }
     ],
     "views": {
@@ -86,6 +96,13 @@
       ]
     },
     "menus": {
+      "editor/context": [
+        {
+          "command": "backbone.trackSignature",
+          "when": "editorTextFocus",
+          "group": "backbone"
+        }
+      ],
       "view/title": [
         {
           "command": "backbone.retryAdapters",
@@ -114,14 +131,14 @@
     "test": "npm run compile && node --test \"test/*.test.mjs\"",
     "build:server": "node scripts/build-server.js",
     "smoke": "node scripts/smoke.mjs",
-    "package": "vsce package --out backbone.vsix"
+    "package": "vsce package --out backbone.vsix --allow-missing-repository"
   },
   "devDependencies": {
-    "@types/node": "^22.0.0",
-    "@types/vscode": "^1.85.0",
-    "@vscode/test-electron": "^2.4.0",
-    "@vscode/vsce": "^3.0.0",
-    "typescript": "^5.5.0"
+    "@types/node": "^26.6.12",
+    "@types/vscode": "^1.150.0",
+    "@vscode/test-electron": "^3.1.0",
+    "@vscode/vsce": "^4.1.1",
+    "typescript": "^7.0.2"
   },
   "dependencies": {
     "vscode-languageclient": "^9.0.1"

@@ -36,7 +36,10 @@ Release binaries are built into `binaries/<platform>/` with `make binaries` (nee
 ## Building
 
 ```bash
-make build          # kernel + adapters staged under bin/, npm workspaces built
+make build          # kernel + bridge, adapters, and the VS Code extension (.vsix)
+make build-client   # kernel + bridge and the VS Code extension only (no adapters)
+make build-kernel   # kernel + bridge only, staged under bin/
+make build-adapters # Go/TS/Dart adapters only, staged under bin/adapters/
 make test           # version check, go test, typecheck, npm tests
 make analyze-dart   # dart pub get + dart analyze when the SDK is installed
 node scripts/check-versions.mjs

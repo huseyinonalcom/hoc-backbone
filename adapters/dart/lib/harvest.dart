@@ -329,17 +329,20 @@ class DartHarvest {
         if (m.isSetter) base = '$base=';
         add(base, 'function', !_isPrivate(m.name.lexeme), m);
       } else if (m is ClassDeclaration) {
-        add(m.name.lexeme, 'class', !_isPrivate(m.name.lexeme), m);
+        add(m.namePart.typeName.lexeme, 'class',
+            !_isPrivate(m.namePart.typeName.lexeme), m);
       } else if (m is MixinDeclaration) {
         add(m.name.lexeme, 'mixin', !_isPrivate(m.name.lexeme), m);
       } else if (m is EnumDeclaration) {
-        add(m.name.lexeme, 'enum', !_isPrivate(m.name.lexeme), m);
+        add(m.namePart.typeName.lexeme, 'enum',
+            !_isPrivate(m.namePart.typeName.lexeme), m);
       } else if (m is ExtensionDeclaration) {
         final name = m.name?.lexeme;
         add(name ?? 'extension', 'extension',
             name != null && !_isPrivate(name), m);
       } else if (m is ExtensionTypeDeclaration) {
-        add(m.name.lexeme, 'type', !_isPrivate(m.name.lexeme), m);
+        add(m.namePart.typeName.lexeme, 'type',
+            !_isPrivate(m.namePart.typeName.lexeme), m);
       } else if (m is GenericTypeAlias) {
         add(m.name.lexeme, 'type', !_isPrivate(m.name.lexeme), m);
       } else if (m is TopLevelVariableDeclaration) {

@@ -118,6 +118,82 @@ test("common locations and glob expansion", (t) => {
   );
 });
 
+test("volta images: newest semver wins over PATH and lexical order", (t) => {
+  const home = tmpDir(t, "bb-volta-");
+  const mk = (ver) =>
+    touchExe(
+      path.join(home, ".volta", "tools", "image", "node", ver, "bin"),
+      "node"
+    );
+  mk("22.14.0");
+  const newest = mk("24.12.0");
+  mk("24.9.0"); // lexical reverse-order would wrongly pick this
+  mk("27.0.0-alpha.0.3.0"); // prerelease nightly ranks below stables
+  const pathDir = tmpDir(t, "bb-path-");
+  touchExe(pathDir, "node");
+  assert.equal(
+    findToolchain("node", {
+      platform: "linux",
+      env: { PATH: pathDir },
+      homeDir: home,
+      commonDirs: [],
+    }),
+    newest
+  );
+  // Explicit settings still win over every manager.
+  const settingsExe = touchExe(tmpDir(t, "bb-settings-"), "node");
+  assert.equal(
+    findToolchain("node", {
+      platform: "linux",
+      env: { PATH: pathDir },
+      homeDir: home,
+      commonDirs: [],
+      settingsPath: settingsExe,
+    }),
+    settingsExe
+  );
+});
+
+test("nvm versions and cross-manager newest wins", (t) => {
+  const home = tmpDir(t, "bb-nvm-");
+  const nvmDir = tmpDir(t, "bb-nvmroot-");
+  const mkNvm = (ver) =>
+    touchExe(path.join(nvmDir, "versions", "node", ver, "bin"), "node");
+  mkNvm("v20.0.0");
+  const nvmNewest = mkNvm("v24.1.0");
+  touchExe(
+    path.join(home, ".volta", "tools", "image", "node", "22.14.0", "bin"),
+    "node"
+  );
+  assert.equal(
+    findToolchain("node", {
+      platform: "linux",
+      env: { PATH: "", NVM_DIR: nvmDir },
+      homeDir: home,
+      commonDirs: [],
+    }),
+    nvmNewest
+  );
+});
+
+test("fvm versions: newest flutter dart wins", (t) => {
+  const home = tmpDir(t, "bb-fvm-");
+  const mk = (ver) =>
+    touchExe(path.join(home, "fvm", "versions", ver, "bin"), "dart");
+  mk("3.47.2");
+  const newest = mk("3.50.1");
+  mk("3.9.0"); // lexical reverse-order would wrongly pick this
+  assert.equal(
+    findToolchain("dart", {
+      platform: "linux",
+      env: { PATH: "" },
+      homeDir: home,
+      commonDirs: [],
+    }),
+    newest
+  );
+});
+
 test("nothing found returns undefined", (t) => {
   const emptyHome = tmpDir(t, "bb-home-");
   for (const kind of ["go", "node", "dart"]) {

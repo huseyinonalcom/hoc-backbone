@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -201,6 +202,18 @@ func serveFixture(t *testing.T, dir string) (io.WriteCloser, *syncBuffer, chan i
 	return inW, out, done
 }
 
+func waitForCount(t *testing.T, out *syncBuffer, want string, n int) {
+	t.Helper()
+	deadline := time.Now().Add(60 * time.Second)
+	for time.Now().Before(deadline) {
+		if strings.Count(out.String(), want) >= n {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("output never contained %q x%d (got %d):\n%s", want, n, strings.Count(out.String(), want), out.String())
+}
+
 func waitForOutput(t *testing.T, out *syncBuffer, want string) {
 	t.Helper()
 	deadline := time.Now().Add(60 * time.Second)
@@ -308,6 +321,277 @@ func goFixtureIn(t *testing.T, dir, message string) (string, string, string) {
 		t.Fatal(err)
 	}
 	return dir, "", cfgPath
+}
+
+// TestPathKeyWindowsCase: on Windows, path equality for watched
+// files must fold drive-letter case (clients send file:///g%3A/...
+// while --root arrives as G:\...).
+func TestPathKeyWindowsCase(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("windows path casing")
+	}
+	a := pathKey(`G:\GitHub\Repo\backbone.config.mts`)
+	b := pathKey(`g:\github\repo\backbone.config.mts`)
+	if a != b {
+		t.Fatalf("pathKey case fold: %q != %q", a, b)
+	}
+	fromURI := pathKey(uriToPath("file:///g%3A/GitHub/Repo/backbone.config.mts"))
+	if fromURI != a {
+		t.Fatalf("uriToPath+pathKey: %q != %q", fromURI, a)
+	}
+}
+
+// TestServeWatchedConfigFileVSCodeURI (§22.3): same as
+// TestServeWatchedConfigFile, but the watcher URI uses the VS Code
+// form (lowercase drive, percent-encoded colon) against a server
+// whose root came from an uppercase-drive fsPath. Regression test
+// for config edits being ignored on Windows.
+func TestServeWatchedConfigFileVSCodeURI(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("windows URI casing")
+	}
+	dir, uri, cfgPath := goFixture(t, "found one")
+	inW, out, done := serveFixture(t, dir)
+	defer func() { _ = inW.Close() }()
+	init := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"rootUri":"file:///` + filepath.ToSlash(dir) + `","capabilities":{"general":{"positionEncodings":["utf-8","utf-16"]}}}}`
+	for _, m := range []string{
+		init,
+		`{"jsonrpc":"2.0","method":"initialized","params":{}}`,
+		`{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"` + uri + `","languageId":"go","version":1,"text":` + jsonString(fixtureSrc()) + `}}}`,
+	} {
+		_, _ = io.WriteString(inW, frame(m))
+	}
+	waitForOutput(t, out, "found one")
+	goFixtureIn(t, dir, "found two")
+	slashed := filepath.ToSlash(cfgPath)
+	if len(slashed) >= 2 && slashed[1] == ':' {
+		slashed = strings.ToLower(slashed[:1]) + "%3A" + slashed[2:]
+	}
+	cfgURI := "file:///" + slashed
+	_, _ = io.WriteString(inW, frame(`{"jsonrpc":"2.0","method":"workspace/didChangeWatchedFiles","params":{"changes":[{"uri":"`+cfgURI+`","type":2}]}}`))
+	waitForOutput(t, out, "found two")
+	shutdownServer(t, inW, done)
+}
+
+// writeInvalidConfig replaces the fixture config with one whose
+// directories entry sets two containment modes (invalid).
+func writeInvalidConfig(t *testing.T, dir string) string {
+	t.Helper()
+	cfgPath := filepath.Join(dir, "backbone.config.mts")
+	cfg := "export default {\n" +
+		"  version: 1,\n" +
+		"  nodeTypes: { Thing: { type: \"*Thing\" } },\n" +
+		"  directories: [{ id: \"src\", path: \"src/**\", canNotContain: [], canContain: [\"languagePrimitives.go.type\"] }],\n" +
+		"  rules: [],\n" +
+		"};\n"
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return cfgPath
+}
+
+// TestServeInvalidConfigDiag: a config edit that makes the config
+// invalid publishes a diagnostic on the config file (instead of
+// silence), and fixing the config clears it and resumes results.
+func TestServeInvalidConfigDiag(t *testing.T) {
+	dir, uri, cfgPath := goFixture(t, "found one")
+	inW, out, done := serveFixture(t, dir)
+	defer func() { _ = inW.Close() }()
+	init := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"rootUri":"file:///` + filepath.ToSlash(dir) + `","capabilities":{"general":{"positionEncodings":["utf-8","utf-16"]}}}}`
+	for _, m := range []string{
+		init,
+		`{"jsonrpc":"2.0","method":"initialized","params":{}}`,
+		`{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"` + uri + `","languageId":"go","version":1,"text":` + jsonString(fixtureSrc()) + `}}}`,
+	} {
+		_, _ = io.WriteString(inW, frame(m))
+	}
+	waitForOutput(t, out, "found one")
+	cfgURI := "file:///" + filepath.ToSlash(cfgPath)
+	notifyWatched := func() {
+		_, _ = io.WriteString(inW, frame(`{"jsonrpc":"2.0","method":"workspace/didChangeWatchedFiles","params":{"changes":[{"uri":"`+cfgURI+`","type":2}]}}`))
+	}
+	writeInvalidConfig(t, dir)
+	notifyWatched()
+	waitForOutput(t, out, `"code":"backbone/config/directories-mode-invalid"`)
+	if !strings.Contains(out.String(), `"uri":"`+cfgURI+`"`) {
+		t.Fatalf("config diagnostic not published on the config URI:\n%s", out.String())
+	}
+	// Fix the config: results resume and the config diagnostic clears.
+	goFixtureIn(t, dir, "found two")
+	notifyWatched()
+	waitForOutput(t, out, "found two")
+	waitForOutput(t, out, `"diagnostics":[],"uri":"`+cfgURI+`"`)
+	shutdownServer(t, inW, done)
+}
+
+// TestServeInvalidConfigAtStartup: an invalid config present at
+// startup still surfaces its diagnostic (held pending until
+// `initialized`, then flushed).
+func TestServeInvalidConfigAtStartup(t *testing.T) {
+	dir, uri, _ := goFixture(t, "found one")
+	writeInvalidConfig(t, dir)
+	inW, out, done := serveFixture(t, dir)
+	defer func() { _ = inW.Close() }()
+	init := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"rootUri":"file:///` + filepath.ToSlash(dir) + `","capabilities":{}}}`
+	for _, m := range []string{
+		init,
+		`{"jsonrpc":"2.0","method":"initialized","params":{}}`,
+		`{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"` + uri + `","languageId":"go","version":1,"text":` + jsonString(fixtureSrc()) + `}}}`,
+	} {
+		_, _ = io.WriteString(inW, frame(m))
+	}
+	waitForOutput(t, out, `"code":"backbone/config/directories-mode-invalid"`)
+	shutdownServer(t, inW, done)
+}
+
+// TestServeInvalidConfigMultipleDiags: a config with several
+// problems publishes every diagnostic in one pass, positioned at
+// the offending directory literals (not line 1).
+func TestServeInvalidConfigMultipleDiags(t *testing.T) {
+	dir, uri, cfgPath := goFixture(t, "found one")
+	body := "export default {\n" + // line 1
+		"  version: 1,\n" + // line 2
+		"  nodeTypes: { Thing: { type: \"*Thing\" } },\n" + // line 3
+		"  directories: [\n" + // line 4
+		"    { id: \"features\", path: \"features/**\", canContain: [], canNotContain: [] },\n" + // line 5
+		"    { id: \"host\", path: \"host/**\" },\n" + // line 6
+		"  ],\n" +
+		"  rules: [],\n" +
+		"};\n"
+	if err := os.WriteFile(cfgPath, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	inW, out, done := serveFixture(t, dir)
+	defer func() { _ = inW.Close() }()
+	init := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"rootUri":"file:///` + filepath.ToSlash(dir) + `","capabilities":{}}}`
+	for _, m := range []string{
+		init,
+		`{"jsonrpc":"2.0","method":"initialized","params":{}}`,
+		`{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"` + uri + `","languageId":"go","version":1,"text":` + jsonString(fixtureSrc()) + `}}}`,
+	} {
+		_, _ = io.WriteString(inW, frame(m))
+	}
+	waitForOutput(t, out, `"code":"backbone/config/directories-mode-invalid"`)
+	text := out.String()
+	if n := strings.Count(text, `"code":"backbone/config/directories-mode-invalid"`); n != 2 {
+		t.Fatalf("got %d directories-mode-invalid diagnostics, want 2:\n%s", n, text)
+	}
+	for _, want := range []string{`directory entry \"features\"`, `directory entry \"host\"`, `"line":4`, `"line":5`} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %s in diagnostics:\n%s", want, text)
+		}
+	}
+	shutdownServer(t, inW, done)
+}
+
+// TestServeSignatureAt: backbone/signatureAt resolves the tracked
+// signature (result type) of the function at a position through
+// the staged adapter bridge, and errors clearly off-function.
+func TestServeSignatureAt(t *testing.T) {
+	dir, uri, _ := goFixture(t, "found one")
+	inW, out, done := serveFixture(t, dir)
+	defer func() { _ = inW.Close() }()
+	init := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"rootUri":"file:///` + filepath.ToSlash(dir) + `","capabilities":{"general":{"positionEncodings":["utf-8","utf-16"]}}}}`
+	for _, m := range []string{
+		init,
+		`{"jsonrpc":"2.0","method":"initialized","params":{}}`,
+		`{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"` + uri + `","languageId":"go","version":1,"text":` + jsonString(fixtureSrc()) + `}}}`,
+	} {
+		_, _ = io.WriteString(inW, frame(m))
+	}
+	waitForOutput(t, out, "found one")
+	// Line 6 (1-based) is func MakeThing(in In) *Thing in src/a.go;
+	// character 10 sits inside the function name.
+	ask := func(id, line, ch int) {
+		m := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"backbone/signatureAt","params":{"textDocument":{"uri":"%s"},"position":{"line":%d,"character":%d}}}`,
+			id, uri, line, ch)
+		_, _ = io.WriteString(inW, frame(m))
+	}
+	ask(99, 5, 10)
+	waitForOutput(t, out, `"signature":"*example.com/fix/src.Thing"`)
+	ask(100, 0, 0)
+	waitForOutput(t, out, "no function declaration at this position")
+	shutdownServer(t, inW, done)
+}
+
+// invalidConfigText is a config whose directories entry sets two
+// containment modes (invalid, §13.7).
+func invalidConfigText() string {
+	return "export default {\n" +
+		"  version: 1,\n" +
+		"  nodeTypes: { Thing: { type: \"*Thing\" } },\n" +
+		"  directories: [{ id: \"src\", path: \"src/**\", canNotContain: [], canContain: [\"languagePrimitives.go.type\"] }],\n" +
+		"  rules: [],\n" +
+		"};\n"
+}
+
+// TestServeConfigBufferEditWarns: editing backbone.config.mts in a
+// buffer (unsaved) with an invalid configuration publishes a config
+// diagnostic on the config file, without any save or watched-file
+// event; editing it back to a valid configuration clears the
+// diagnostic. The initialize reply also advertises save sync so
+// clients send didSave (which triggers the full run).
+func TestServeConfigBufferEditWarns(t *testing.T) {
+	dir, uri, cfgPath := goFixture(t, "found one")
+	inW, out, done := serveFixture(t, dir)
+	defer func() { _ = inW.Close() }()
+	init := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"rootUri":"file:///` + filepath.ToSlash(dir) + `","capabilities":{"general":{"positionEncodings":["utf-8","utf-16"]}}}}`
+	for _, m := range []string{
+		init,
+		`{"jsonrpc":"2.0","method":"initialized","params":{}}`,
+		`{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"` + uri + `","languageId":"go","version":1,"text":` + jsonString(fixtureSrc()) + `}}}`,
+	} {
+		_, _ = io.WriteString(inW, frame(m))
+	}
+	waitForOutput(t, out, "found one")
+	if !strings.Contains(out.String(), `"save":true`) {
+		t.Fatalf("initialize reply does not advertise save sync:\n%s", out.String())
+	}
+	cfgURI := "file:///" + filepath.ToSlash(cfgPath)
+	// Open the config in a buffer and break it (disk stays valid).
+	_, _ = io.WriteString(inW, frame(`{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"`+cfgURI+`","languageId":"typescript","version":1,"text":`+jsonString(invalidConfigText())+`}}}`))
+	waitForOutput(t, out, `"code":"backbone/config/directories-mode-invalid"`)
+	if !strings.Contains(out.String(), `"uri":"`+cfgURI+`"`) {
+		t.Fatalf("config diagnostic not published on the config URI:\n%s", out.String())
+	}
+	// Edit the buffer back to the valid on-disk text: diag clears.
+	validText, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	empty := `"diagnostics":[],"uri":"` + cfgURI + `"`
+	before := strings.Count(out.String(), empty)
+	_, _ = io.WriteString(inW, frame(`{"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":"`+cfgURI+`","version":2},"contentChanges":[{"text":`+jsonString(string(validText))+`}]}}`))
+	waitForCount(t, out, empty, before+1)
+	shutdownServer(t, inW, done)
+}
+
+// TestServeConfigDiagSurvivesOpen: with an invalid config already on
+// disk at startup, opening the config document must not wipe the
+// startup config diagnostic with an empty publish.
+func TestServeConfigDiagSurvivesOpen(t *testing.T) {
+	dir, _, cfgPath := goFixture(t, "found one")
+	if err := os.WriteFile(cfgPath, []byte(invalidConfigText()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	inW, out, done := serveFixture(t, dir)
+	defer func() { _ = inW.Close() }()
+	init := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"rootUri":"file:///` + filepath.ToSlash(dir) + `","capabilities":{}}}`
+	for _, m := range []string{
+		init,
+		`{"jsonrpc":"2.0","method":"initialized","params":{}}`,
+	} {
+		_, _ = io.WriteString(inW, frame(m))
+	}
+	code := `"code":"backbone/config/directories-mode-invalid"`
+	waitForCount(t, out, code, 1)
+	cfgURI := "file:///" + filepath.ToSlash(cfgPath)
+	_, _ = io.WriteString(inW, frame(`{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"`+cfgURI+`","languageId":"typescript","version":1,"text":`+jsonString(invalidConfigText())+`}}}`))
+	// The local run for the opened config re-reports the error; the
+	// diagnostic must be published again after the open (the open's
+	// own publish must not be the last word on this URI).
+	waitForCount(t, out, code, 2)
+	shutdownServer(t, inW, done)
 }
 
 // TestServeStartupRun (§22.3): the startup full run happens in the

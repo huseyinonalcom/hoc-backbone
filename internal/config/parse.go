@@ -25,11 +25,31 @@ type parser struct {
 }
 
 // registerLiteral records the source identity of a freshly created
-// literal under the binding being evaluated, when there is one.
-func (p *parser) registerLiteral(v any) {
+// literal under the binding being evaluated, when there is one,
+// plus the literal's start position for later error reporting.
+// The first registration wins: a literal spread into another
+// object keeps the position of the literal that defined it.
+func (p *parser) registerLiteral(v any, start token) {
 	if p.binding != "" {
 		p.ev.registerIdentity(v, p.mod.info.Source+"#"+p.binding)
 	}
+	if k := identityKey(v); k != 0 {
+		if _, ok := p.ev.positions[k]; !ok {
+			p.ev.positions[k] = SrcPos{File: p.file, Line: start.line, Col: start.col}
+		}
+	}
+}
+
+// collectMissing records a failed property access or unbound name
+// and yields the sentinel so evaluation continues and reports
+// every missing reference in one pass.
+func (p *parser) collectMissing(tok token, what string) any {
+	p.ev.missing = append(p.ev.missing, &evalError{
+		id: "backbone/config/not-static",
+		msg: what + " is not statically evaluable (§4.2)",
+		file: p.file, line: tok.line, col: tok.col,
+	})
+	return missingSentinel
 }
 
 // evalFile evaluates one config module with the kernel's own
@@ -492,7 +512,8 @@ func (p *parser) postfix(v any) (any, error) {
 			}
 			next, ok := memberValue(v, keyTok.text)
 			if !ok {
-				return nil, p.notStatic(keyTok, "property access on a non-object or missing key")
+				v = p.collectMissing(keyTok, "property access on a non-object or missing key")
+				continue
 			}
 			v = next
 		case t.isPunct("["):
@@ -516,7 +537,8 @@ func (p *parser) postfix(v any) (any, error) {
 			}
 			next, ok := memberValue(v, key)
 			if !ok {
-				return nil, p.notStatic(keyTok, "property access on a non-object or missing key")
+				v = p.collectMissing(keyTok, "property access on a non-object or missing key")
+				continue
 			}
 			v = next
 		case t.isPunct("!"):
@@ -539,6 +561,11 @@ func (p *parser) postfix(v any) (any, error) {
 }
 
 func memberValue(v any, key string) (any, bool) {
+	if _, isMissing := v.(missingVal); isMissing {
+		// Already reported at the access that produced the
+		// sentinel; further accesses stay silent.
+		return missingSentinel, true
+	}
 	switch c := v.(type) {
 	case map[string]any:
 		r, ok := c[key]
@@ -601,7 +628,7 @@ func (p *parser) primary() (any, error) {
 		}
 		v, ok := p.mod.bindings[t.text]
 		if !ok {
-			return nil, p.notStatic(t, "reference to unbound name "+strconv.Quote(t.text))
+			return p.collectMissing(t, "reference to unbound name "+strconv.Quote(t.text)), nil
 		}
 		return v, nil
 	}
@@ -610,7 +637,7 @@ func (p *parser) primary() (any, error) {
 
 func (p *parser) arrayLiteral(start token) (any, error) {
 	out := []any{}
-	p.registerLiteral(out)
+	p.registerLiteral(out, start)
 	if p.peek().isPunct("]") {
 		p.next()
 		return out, nil
@@ -622,11 +649,13 @@ func (p *parser) arrayLiteral(start token) (any, error) {
 			if err != nil {
 				return nil, err
 			}
-			arr, ok := v.([]any)
-			if !ok {
-				return nil, p.notStatic(spread, "spread of a non-array")
+			if _, isMissing := v.(missingVal); !isMissing {
+				arr, ok := v.([]any)
+				if !ok {
+					return nil, p.notStatic(spread, "spread of a non-array")
+				}
+				out = append(out, arr...)
 			}
-			out = append(out, arr...)
 		} else if p.peek().isPunct(",") {
 			return nil, p.notStatic(p.peek(), "array holes")
 		} else {
@@ -653,7 +682,7 @@ func (p *parser) arrayLiteral(start token) (any, error) {
 
 func (p *parser) objectLiteral(start token) (any, error) {
 	out := map[string]any{}
-	p.registerLiteral(out)
+	p.registerLiteral(out, start)
 	if p.peek().isPunct("}") {
 		p.next()
 		p.ev.registerOrder(out, nil)
@@ -674,16 +703,18 @@ func (p *parser) objectLiteral(start token) (any, error) {
 			if err != nil {
 				return nil, err
 			}
-			obj, ok := v.(map[string]any)
-			if !ok {
-				return nil, p.notStatic(spread, "spread of a non-object")
-			}
-			for _, k := range p.ev.orderOf(obj) {
-				noteKey(k)
-			}
-			for k, val := range obj {
-				noteKey(k)
-				out[k] = val
+			if _, isMissing := v.(missingVal); !isMissing {
+				obj, ok := v.(map[string]any)
+				if !ok {
+					return nil, p.notStatic(spread, "spread of a non-object")
+				}
+				for _, k := range p.ev.orderOf(obj) {
+					noteKey(k)
+				}
+				for k, val := range obj {
+					noteKey(k)
+					out[k] = val
+				}
 			}
 		} else {
 			keyTok := p.next()

@@ -1,0 +1,9 @@
+Copyright (c) hoc-backbone contributors. All rights reserved.
+
+This software is proprietary and unpublished. No license is granted
+for it: the contents may not be copied, distributed, or republished
+without the copyright holder's permission.
+
+This file exists so packaging tools can include the license terms in
+the extension package. Replace it together with the "license" field
+in package.json when an open license is chosen for the project.

@@ -45,3 +45,9 @@ type ParseRecord = protocol.ParseRecord
 
 // ParseError is a syntax error from the parse operation.
 type ParseError = protocol.ParseError
+
+// SignatureRequest is the signatureAt stdin document.
+type SignatureRequest = protocol.SignatureRequest
+
+// SignatureRecord is the one-line signatureAt stdout response.
+type SignatureRecord = protocol.SignatureRecord

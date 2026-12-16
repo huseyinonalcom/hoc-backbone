@@ -31,8 +31,33 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 1 && args[0] == "harvest" {
 		return runHarvest(stdin, stdout, stderr)
 	}
-	fmt.Fprintln(stderr, "usage: backbone-adapter-go --describe | harvest")
+	if len(args) == 1 && args[0] == "signatureAt" {
+		return runSignatureAt(stdin, stdout, stderr)
+	}
+	fmt.Fprintln(stderr, "usage: backbone-adapter-go --describe | harvest | signatureAt")
 	return 2
+}
+
+// runSignatureAt answers one signatureAt request with a single
+// SignatureRecord line. Resolution failures ride in the record;
+// only a malformed request exits non-zero.
+func runSignatureAt(stdin io.Reader, stdout, stderr io.Writer) int {
+	var req protocol.SignatureRequest
+	if err := json.NewDecoder(stdin).Decode(&req); err != nil {
+		fmt.Fprintf(stderr, "backbone-adapter-go: bad signatureAt request: %s\n", err.Error())
+		return 1
+	}
+	if req.Protocol != protocol.ProtocolVersion || req.Op != "signatureAt" || req.Language != "go" {
+		fmt.Fprintf(stderr, "backbone-adapter-go: unsupported signatureAt request (protocol %d op %q language %q)\n", req.Protocol, req.Op, req.Language)
+		return 1
+	}
+	enc := json.NewEncoder(stdout)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(harvest.SignatureAt(req)); err != nil {
+		fmt.Fprintf(stderr, "backbone-adapter-go: %s\n", err.Error())
+		return 1
+	}
+	return 0
 }
 
 type wireSettings struct {

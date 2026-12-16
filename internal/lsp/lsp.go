@@ -9,12 +9,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,6 +25,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/huseyinonalcom/hoc-backbone/internal/config"
+	"github.com/huseyinonalcom/hoc-backbone/internal/diagnostics"
 	"github.com/huseyinonalcom/hoc-backbone/internal/ir"
 	"github.com/huseyinonalcom/hoc-backbone/internal/lifecycle"
 	"github.com/huseyinonalcom/hoc-backbone/internal/version"
@@ -83,6 +86,16 @@ type server struct {
 	// configPaths holds the absolute paths of config modules from
 	// the last full run, for the didChangeWatchedFiles trigger.
 	configPaths map[string]bool
+	// Config-error reporting: initialized gates publishing (clients
+	// may drop notifications sent before initialize completes), so
+	// errors found during startup are held pending and flushed on
+	// `initialized`. publishedConfig holds the diagnostics
+	// currently published per config uri (a run can report several
+	// errors); publish() re-attaches them so ordinary
+	// per-document publishes never wipe them client-side.
+	initialized     bool
+	pendingConfig   []configDiagEntry
+	publishedConfig map[string][]lspDiagnostic
 
 	fullGen    atomic.Int64
 	fullTimer  *time.Timer
@@ -125,6 +138,7 @@ func (s *server) startup(root string) bool {
 	empty, terr := lifecycle.LSPStartup(root, s.noHK, s.env)
 	if terr != nil {
 		fmt.Fprintln(os.Stderr, "backbone: "+terr.Format())
+		s.reportConfigError(terr)
 	}
 	s.mu.Lock()
 	s.started = true
@@ -234,8 +248,14 @@ func (s *server) handle(msg rpcMessage) (bool, int) {
 		return exitNow, 0
 	case "initialized":
 		s.mu.Lock()
+		s.initialized = true
+		pending := s.pendingConfig
+		s.pendingConfig = nil
 		started, empty := s.started, s.empty
 		s.mu.Unlock()
+		if len(pending) > 0 {
+			s.publishConfigDiags(pending)
+		}
 		if started && !empty {
 			s.scheduleFull(fullDebounce)
 		}
@@ -263,6 +283,14 @@ func (s *server) handle(msg rpcMessage) (bool, int) {
 		s.onDidChangeWatchedFiles(msg.Params)
 	case "$/cancelRequest":
 		// Superseding runs cancel their predecessors; nothing to do.
+	case "backbone/signatureAt":
+		result, code, errmsg := s.onSignatureAt(msg.Params)
+		if errmsg != "" {
+			s.replyError(msg.ID, code, errmsg)
+		} else {
+			s.reply(msg.ID, result)
+		}
+		return false, 0
 	default:
 		if isRequest {
 			s.replyError(msg.ID, -32601, "method not found: "+msg.Method)
@@ -323,6 +351,11 @@ func (s *server) onInitialize(params json.RawMessage) (any, bool) {
 			"textDocumentSync": map[string]any{
 				"openClose": true,
 				"change":    1, // Full
+				// didSave drives the full run that re-reads the
+				// config from disk; clients only send it when
+				// save sync is advertised, and watched-file
+				// events do not fire for open documents.
+				"save": true,
 			},
 		},
 		"serverInfo": map[string]any{"name": "backbone", "version": version.Version},
@@ -349,6 +382,20 @@ func uriToPath(uri string) string {
 	return filepath.FromSlash(p)
 }
 
+// pathKey canonicalizes an absolute path for equality checks:
+// cleaned, and case-folded on Windows, where paths are
+// case-insensitive. Clients send lowercase-drive URIs
+// (file:///g%3A/...) while an explicit --root arrives as an
+// uppercase-drive fsPath (G:\...), so exact-string comparison
+// would miss watched-file changes on Windows.
+func pathKey(p string) string {
+	p = filepath.Clean(p)
+	if runtime.GOOS == "windows" {
+		p = strings.ToLower(p)
+	}
+	return p
+}
+
 func (s *server) uriToRel(uri string) string {
 	abs := uriToPath(uri)
 	if abs == "" {
@@ -359,6 +406,22 @@ func (s *server) uriToRel(uri string) string {
 		return ""
 	}
 	return filepath.ToSlash(rel)
+}
+
+// isConfigDoc reports whether uri is the root config or a config
+// module a full run loaded. Edits there are validated as
+// configuration (§22.3), not as ordinary source buffers.
+func (s *server) isConfigDoc(uri string) bool {
+	abs := uriToPath(uri)
+	if abs == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if pathKey(abs) == pathKey(filepath.Join(s.root, config.FileName)) {
+		return true
+	}
+	return s.configPaths[pathKey(abs)]
 }
 
 func (s *server) relToAbs(rel string) string {
@@ -440,7 +503,7 @@ func (s *server) onDidChangeWatchedFiles(params json.RawMessage) {
 		if abs == "" {
 			continue
 		}
-		if abs == rootConfig || s.configPaths[abs] {
+		if pathKey(abs) == pathKey(rootConfig) || s.configPaths[pathKey(abs)] {
 			hit = true
 			break
 		}
@@ -491,7 +554,23 @@ func (s *server) scheduleFull(delay time.Duration) {
 func (s *server) runFull(seq int64) {
 	cancelled := func() bool { return s.fullGen.Load() > seq }
 	out, err := lifecycle.FullRunLSP(s.root, nil, true, cancelled)
-	if err != nil || out == nil || out.Empty {
+	if err != nil {
+		if errors.Is(err, lifecycle.ErrCancelled) {
+			return
+		}
+		if s.fullGen.Load() != seq {
+			return // superseded while running; a newer run reports
+		}
+		s.reportConfigError(err)
+		return
+	}
+	if out == nil {
+		return
+	}
+	if out.Empty {
+		if s.fullGen.Load() == seq {
+			s.clearConfigDiag()
+		}
 		return
 	}
 	s.mu.Lock()
@@ -502,13 +581,14 @@ func (s *server) runFull(seq int64) {
 	s.lastFull = out
 	s.configPaths = map[string]bool{}
 	for _, p := range out.ConfigPaths {
-		s.configPaths[p] = true
+		s.configPaths[pathKey(p)] = true
 	}
 	docs := make([]*docState, 0, len(s.docs))
 	for _, d := range s.docs {
 		docs = append(docs, d)
 	}
 	s.mu.Unlock()
+	s.clearConfigDiag()
 	for _, d := range docs {
 		s.publish(d.uri)
 	}
@@ -593,8 +673,28 @@ func (s *server) runLocal(d *docState, seq int64) {
 	overlays := map[string][]byte{s.relToAbs(rel): []byte(text)}
 	cancelled := func() bool { return d.gen.Load() > seq }
 	out, err := lifecycle.FullRunLSP(s.root, overlays, false, cancelled)
-	if err != nil || out == nil || out.Empty || out.Config == nil {
+	if err != nil {
+		// An invalid edit to the config document itself must
+		// warn in the buffer; other run errors stay silent here
+		// (the next full run reports them). Superseded runs
+		// report nothing, like runFull.
+		if s.isConfigDoc(d.uri) && !errors.Is(err, lifecycle.ErrCancelled) && d.gen.Load() == seq {
+			s.reportConfigError(err)
+		}
 		return
+	}
+	if out == nil || out.Empty || out.Config == nil {
+		if out != nil && out.Empty && s.isConfigDoc(d.uri) {
+			// Buffer is a valid empty configuration (§2.3).
+			s.clearConfigDiag()
+			s.publish(d.uri)
+		}
+		return
+	}
+	if s.isConfigDoc(d.uri) {
+		// The buffer now evaluates as a valid configuration:
+		// drop any config diagnostic an earlier edit raised.
+		s.clearConfigDiag()
 	}
 	kept, sup := fileLocalResults(out, rel)
 	s.mu.Lock()
@@ -698,12 +798,209 @@ func severityOf(r ir.Result, suppressed bool) int {
 	}
 }
 
+// pathToURI renders an absolute filesystem path as a file URI.
+func pathToURI(abs string) string {
+	return "file:///" + filepath.ToSlash(abs)
+}
+
+// configErrorDiag maps a run-stopping tool error to a diagnostic on
+// the config file that caused it (the root config when the error
+// names no file, as most validation errors do not). When the file is
+// open in the client, its exact document URI is reused so the
+// diagnostic attaches to the editor buffer. Non-tool errors report
+// ok=false.
+func (s *server) configErrorDiag(err error) (string, lspDiagnostic, bool) {
+	var te *diagnostics.ToolError
+	if !errors.As(err, &te) {
+		return "", lspDiagnostic{}, false
+	}
+	file := te.File
+	if file == "" {
+		file = filepath.Join(s.root, config.FileName)
+	} else if !filepath.IsAbs(file) {
+		file = filepath.Join(s.root, file)
+	}
+	uri := pathToURI(file)
+	s.mu.Lock()
+	for docURI := range s.docs {
+		if pathKey(uriToPath(docURI)) == pathKey(file) {
+			uri = docURI
+			break
+		}
+	}
+	s.mu.Unlock()
+	line, ch := 0, 0
+	if te.Line > 0 {
+		line = te.Line - 1
+		if te.Col > 0 {
+			ch = te.Col - 1
+		}
+	}
+	msg := te.ID + ": " + te.Message
+	return uri, lspDiagnostic{
+		Range: lspRange{
+			Start: lspPos{Line: line, Character: ch},
+			End:   lspPos{Line: line, Character: ch + 1},
+		},
+		Severity: 1,
+		Code:     te.ID,
+		Source:   "backbone",
+		Message:  msg,
+	}, true
+}
+
+// configDiagEntry is one config diagnostic and the URI it
+// publishes on.
+type configDiagEntry struct {
+	uri  string
+	diag lspDiagnostic
+}
+
+// configErrorDiags converts an error to one diagnostic entry per
+// reported problem: a ToolError publishes itself and every More
+// sibling, each on its own responsible file.
+func (s *server) configErrorDiags(err error) []configDiagEntry {
+	var te *diagnostics.ToolError
+	if !errors.As(err, &te) {
+		return nil
+	}
+	var out []configDiagEntry
+	for _, one := range te.All() {
+		if uri, diag, ok := s.configErrorDiag(one); ok {
+			out = append(out, configDiagEntry{uri: uri, diag: diag})
+		}
+	}
+	return out
+}
+
+// reportConfigError surfaces a run-stopping error (invalid config)
+// as diagnostics on the responsible config file, instead of
+// dropping it silently. Before `initialized` the diagnostics are
+// held pending, since clients may drop early notifications.
+func (s *server) reportConfigError(err error) {
+	entries := s.configErrorDiags(err)
+	if len(entries) == 0 {
+		return
+	}
+	s.mu.Lock()
+	if !s.initialized {
+		s.pendingConfig = entries
+		s.mu.Unlock()
+		return
+	}
+	s.mu.Unlock()
+	s.publishConfigDiags(entries)
+}
+
+// publishConfigDiags publishes the given config diagnostics
+// grouped per URI, clearing any previously published set on URIs
+// no longer carrying errors, and mirrors each error to the
+// client's log output and the status bar signal.
+func (s *server) publishConfigDiags(entries []configDiagEntry) {
+	grouped := make(map[string][]lspDiagnostic, len(entries))
+	var order []string
+	for _, e := range entries {
+		if _, seen := grouped[e.uri]; !seen {
+			order = append(order, e.uri)
+		}
+		grouped[e.uri] = append(grouped[e.uri], e.diag)
+	}
+	s.mu.Lock()
+	prev := s.publishedConfig
+	s.publishedConfig = grouped
+	s.mu.Unlock()
+	for uri := range prev {
+		if _, still := grouped[uri]; !still {
+			s.notify("textDocument/publishDiagnostics", map[string]any{
+				"uri":         uri,
+				"diagnostics": []lspDiagnostic{},
+			})
+		}
+	}
+	for _, uri := range order {
+		s.notify("textDocument/publishDiagnostics", map[string]any{
+			"uri":         uri,
+			"diagnostics": grouped[uri],
+		})
+	}
+	for _, e := range entries {
+		s.notify("window/logMessage", map[string]any{
+			"type":    1, // Error
+			"message": "backbone: " + e.diag.Message,
+		})
+		s.notify("backbone/irStatus", map[string]any{
+			"fresh": false,
+			"error": e.diag.Message,
+		})
+	}
+}
+
+// clearConfigDiag removes previously published config diagnostics
+// after a successful run.
+func (s *server) clearConfigDiag() {
+	s.mu.Lock()
+	uris := make(map[string]bool, len(s.publishedConfig))
+	for uri := range s.publishedConfig {
+		uris[uri] = true
+	}
+	for _, e := range s.pendingConfig {
+		uris[e.uri] = true
+	}
+	s.publishedConfig = nil
+	s.pendingConfig = nil
+	initialized := s.initialized
+	s.mu.Unlock()
+	if initialized {
+		for uri := range uris {
+			s.notify("textDocument/publishDiagnostics", map[string]any{
+				"uri":         uri,
+				"diagnostics": []lspDiagnostic{},
+			})
+		}
+	}
+}
+
+// configDiagsFor returns the stored (or startup-pending) config
+// diagnostics for uri, if that document is a config file
+// currently carrying any.
+func (s *server) configDiagsFor(uri string) []lspDiagnostic {
+	key := pathKey(uriToPath(uri))
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	lookup := func(entries map[string][]lspDiagnostic) []lspDiagnostic {
+		if diags, ok := entries[uri]; ok {
+			return append([]lspDiagnostic{}, diags...)
+		}
+		for storedURI, diags := range entries {
+			if pathKey(uriToPath(storedURI)) == key {
+				return append([]lspDiagnostic{}, diags...)
+			}
+		}
+		return nil
+	}
+	if s.publishedConfig != nil {
+		if diags := lookup(s.publishedConfig); diags != nil {
+			return diags
+		}
+	}
+	grouped := make(map[string][]lspDiagnostic, len(s.pendingConfig))
+	for _, e := range s.pendingConfig {
+		grouped[e.uri] = append(grouped[e.uri], e.diag)
+	}
+	return lookup(grouped)
+}
+
 func (s *server) publish(uri string) {
+	// A config diagnostic on this document rides along with
+	// every publish: publishDiagnostics replaces the whole set
+	// per URI, so an ordinary empty publish would wipe it.
+	extra := s.configDiagsFor(uri)
 	s.mu.Lock()
 	d, open := s.docs[uri]
 	last := s.lastFull
 	s.mu.Unlock()
 	diags := []lspDiagnostic{}
+	diags = append(diags, extra...)
 	if !open || last == nil || last.Doc == nil {
 		s.notify("textDocument/publishDiagnostics", map[string]any{"uri": uri, "diagnostics": diags})
 		return

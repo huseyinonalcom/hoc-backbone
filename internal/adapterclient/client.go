@@ -211,6 +211,30 @@ func ParseInDir(bridge, lang, dir string, req ParseRequest, timeoutSeconds int) 
 	return out, nil
 }
 
+// SignatureAt runs the signatureAt operation (§7.5): resolve the
+// tracked-type signature of the trackable function at the
+// request position. The adapter answers with exactly one
+// SignatureRecord line; a resolution failure rides in its Error
+// field, not in the transport error.
+func SignatureAt(bridge, lang string, req SignatureRequest, timeoutSeconds int) (*SignatureRecord, error) {
+	body, err := json.Marshal(req)
+	if err != nil {
+		return nil, &TransportError{Kind: "crash", Msg: err.Error()}
+	}
+	raw, terr := runNDJSONLines(context.Background(), bridge, lang, "signatureAt", req.RepoRoot, timeoutSeconds, body)
+	if terr != nil {
+		return nil, terr
+	}
+	if len(raw) != 1 {
+		return nil, &TransportError{Kind: "violation", Msg: fmt.Sprintf("signatureAt response has %d records, want 1", len(raw))}
+	}
+	var rec SignatureRecord
+	if err := json.Unmarshal(raw[0], &rec); err != nil {
+		return nil, &TransportError{Kind: "violation", Msg: fmt.Sprintf("signatureAt record: %v", err)}
+	}
+	return &rec, nil
+}
+
 // DescribeAdapter runs `<bridge> <lang> --describe` and decodes
 // the object the payload prints.
 func DescribeAdapter(bridge, lang string) (*Describe, error) {

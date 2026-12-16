@@ -180,6 +180,22 @@ export interface Read {
   sha256: string | null;
 }
 
+export interface SignatureRecord {
+  error?: string;
+  signature?: string;
+}
+
+export interface SignatureRequest {
+  column: number;
+  language: string;
+  line: number;
+  op: string;
+  path: string;
+  protocol: number;
+  repoRoot: string;
+  text?: string;
+}
+
 export interface Toolchain {
   name: string;
   version: string;

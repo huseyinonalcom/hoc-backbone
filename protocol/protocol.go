@@ -152,3 +152,26 @@ type ParseError struct {
 	Range   Range  `json:"range"`
 	Message string `json:"message"`
 }
+
+// SignatureRequest is the signatureAt stdin document: resolve
+// the tracked-type signature (§7.5) of the trackable function at
+// one position. Line and Column are 1-based, counted in Unicode
+// code points. Text, when non-empty, is the editor overlay for
+// Path; empty reads the file from disk.
+type SignatureRequest struct {
+	Protocol int    `json:"protocol"`
+	Op       string `json:"op"`
+	RepoRoot string `json:"repoRoot"`
+	Language string `json:"language"`
+	Path     string `json:"path"`
+	Line     int    `json:"line"`
+	Column   int    `json:"column"`
+	Text     string `json:"text,omitempty"`
+}
+
+// SignatureRecord is the one-line signatureAt stdout response.
+// Exactly one of Signature and Error is set.
+type SignatureRecord struct {
+	Signature string `json:"signature,omitempty"`
+	Error     string `json:"error,omitempty"`
+}

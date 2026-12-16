@@ -18,8 +18,24 @@ Future<void> main(List<String> args) async {
   if (args.length == 1 && args.first == 'harvest') {
     exit(await runHarvest());
   }
-  stderr.writeln('usage: backbone-adapter-dart --describe | harvest');
+  if (args.length == 1 && args.first == 'signatureAt') {
+    exit(await runSignatureAt());
+  }
+  stderr.writeln('usage: backbone-adapter-dart --describe | harvest | signatureAt');
   exit(2);
+}
+
+/// Dart defines no tracked types (§7.5), so signatureAt always
+/// answers with an unsupported error record.
+Future<int> runSignatureAt() async {
+  try {
+    await stdin.transform(utf8.decoder).join();
+  } catch (e) {
+    stderr.writeln('backbone-adapter-dart: cannot read signatureAt request: $e');
+    return 1;
+  }
+  stdout.writeln(jsonEncode(const SignatureRecord(error: 'dart defines no tracked types (§7.5)').toJson()));
+  return 0;
 }
 
 Future<int> runHarvest() async {

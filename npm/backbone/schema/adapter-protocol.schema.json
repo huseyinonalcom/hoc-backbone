@@ -543,6 +543,57 @@
       ],
       "type": "object"
     },
+    "SignatureRecord": {
+      "additionalProperties": false,
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "signature": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "SignatureRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "column": {
+          "type": "integer"
+        },
+        "language": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer"
+        },
+        "op": {
+          "const": "signatureAt"
+        },
+        "path": {
+          "type": "string"
+        },
+        "protocol": {
+          "const": 2
+        },
+        "repoRoot": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "protocol",
+        "op",
+        "repoRoot",
+        "language",
+        "path",
+        "line",
+        "column"
+      ],
+      "type": "object"
+    },
     "Toolchain": {
       "additionalProperties": false,
       "properties": {
@@ -595,6 +646,12 @@
     },
     {
       "$ref": "#/$defs/ParseError"
+    },
+    {
+      "$ref": "#/$defs/SignatureRequest"
+    },
+    {
+      "$ref": "#/$defs/SignatureRecord"
     }
   ],
   "title": "BackboneAdapterProtocol",

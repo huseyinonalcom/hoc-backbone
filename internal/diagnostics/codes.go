@@ -80,6 +80,9 @@ var Table = []Entry{
 }
 
 // ToolError is a run-stopping error (§15.2). It is not a result.
+// More carries additional independent errors found in the same
+// pass (for example every invalid directories entry), reported
+// together with this one instead of stopping at the first.
 type ToolError struct {
 	ID      string
 	Message string
@@ -87,16 +90,32 @@ type ToolError struct {
 	Line    int
 	Col     int
 	Detail  string
+	More    []*ToolError
 }
 
 func (e *ToolError) Error() string { return e.Message }
 
-// Format is the stderr line: optional path:line:col prefix, then
-// "backbone: error <id>: <message>".
+// All returns this error followed by its More siblings.
+func (e *ToolError) All() []*ToolError {
+	if e == nil {
+		return nil
+	}
+	out := make([]*ToolError, 0, len(e.More)+1)
+	out = append(out, e)
+	out = append(out, e.More...)
+	return out
+}
+
+// Format is the stderr line(s): optional path:line:col prefix, then
+// "backbone: error <id>: <message>". Each entry in More formats on
+// its own following line.
 func (e *ToolError) Format() string {
 	msg := "backbone: error " + e.ID + ": " + e.Message
 	if e.File != "" && e.Line > 0 {
-		return e.File + ":" + itoa(e.Line) + ":" + itoa(e.Col) + " " + msg
+		msg = e.File + ":" + itoa(e.Line) + ":" + itoa(e.Col) + " " + msg
+	}
+	for _, m := range e.More {
+		msg += "\n" + m.Format()
 	}
 	return msg
 }

@@ -69,7 +69,10 @@ func FullRunLSP(root string, overlays map[string][]byte, emit bool, cancelled fu
 		}
 		defer lock.Release()
 	}
-	loaded, terr := config.Load(root)
+	// Buffer overlays also stand in for config modules (§22.3
+	// file-local runs over backbone.config.mts itself), so an
+	// unsaved invalid edit reports instead of evaluating disk.
+	loaded, terr := config.LoadOverlays(root, overlays)
 	if terr != nil {
 		return nil, terr
 	}

@@ -21,7 +21,7 @@ library.
 ## Quickstart
 
 ```bash
-make build          # kernel + adapters staged under bin/
+make build          # kernel + adapters + extension; build-kernel/build-adapters build subsets
 make test           # version check, Go tests, typecheck, npm tests
 
 bin/backbone check --root <your-repo>

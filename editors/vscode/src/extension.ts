@@ -14,6 +14,7 @@ import {
 } from "./clientBuild";
 import { AdapterTreeItem, ADAPTER_LABELS, AdaptersTreeProvider } from "./adaptersView";
 import { findToolchain, ToolchainKind } from "./toolchain";
+import { trackFunctionsWithSignature } from "./trackSignature";
 
 /**
  * Activation flow: unless backbone.serverPath overrides the server
@@ -33,6 +34,7 @@ let adaptersProvider: AdaptersTreeProvider | undefined;
 let adaptersOutput: vscode.OutputChannel | undefined;
 let startedServerPath: string | undefined;
 let lastIrFresh: boolean | undefined;
+let lastConfigError: string | undefined;
 let buildingAdapters = false;
 
 interface IrStatus {
@@ -40,6 +42,8 @@ interface IrStatus {
   ageMs?: number;
   fresh?: boolean;
   finishedAt?: number;
+  /** Set when the last full run stopped on a config (tool) error. */
+  error?: string;
 }
 
 const KIND_FOR_LANG: Record<AdapterLang, ToolchainKind> = {
@@ -61,6 +65,9 @@ function refreshStatusBar(): void {
     statusBar.text = "$(sync~spin) Backbone building adapters";
     statusBar.tooltip =
       "Backbone is building adapter payloads on this machine (see the Backbone Adapters view).";
+  } else if (lastConfigError) {
+    statusBar.text = "$(error) Backbone config error";
+    statusBar.tooltip = `Backbone config error: ${lastConfigError} See the diagnostic on the config file and the Backbone output.`;
   } else if (failures.length > 0) {
     const names = failures.map((f) => ADAPTER_LABELS[f.lang]).join(", ");
     statusBar.text = `$(warning) Backbone adapters: ${failures.length} failed`;
@@ -338,6 +345,11 @@ function startLanguageServer(serverBin: string): void {
 
   client.onNotification("backbone/irStatus", (status: IrStatus) => {
     lastIrFresh = status.fresh;
+    if (status.error) {
+      lastConfigError = status.error;
+    } else if (status.fresh) {
+      lastConfigError = undefined;
+    }
     refreshStatusBar();
   });
 
@@ -416,6 +428,12 @@ export async function activate(
         if (picked) {
           await buildAndMaybeStart(context, { onlyLang: lang });
         }
+      }
+    ),
+    vscode.commands.registerCommand(
+      "backbone.trackSignature",
+      async () => {
+        await trackFunctionsWithSignature(client);
       }
     )
   );

@@ -113,7 +113,11 @@ func TestEvaluateNotStatic(t *testing.T) {
 			if err == nil {
 				t.Fatalf("expected error for %s", name)
 			}
-			ee, ok := err.(*evalError)
+			first := err
+			if me, ok := err.(*multiEvalError); ok && len(me.errs) > 0 {
+				first = me.errs[0]
+			}
+			ee, ok := first.(*evalError)
 			if !ok || ee.id != "backbone/config/not-static" {
 				t.Fatalf("err = %#v, want backbone/config/not-static", err)
 			}

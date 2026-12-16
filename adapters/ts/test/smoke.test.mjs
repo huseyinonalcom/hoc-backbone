@@ -17,6 +17,25 @@ function runCli(args, input) {
   });
 }
 
+test("signatureAt resolves the declared return type name", () => {
+  const root = fs.mkdtempSync(path.join(here, "..", ".test-tmp-"));
+  try {
+    const file = path.join(root, "a.ts");
+    fs.writeFileSync(file,
+      "export type Thing = { id: string };\nexport function make(p: Thing): Thing { return p; }\nexport const n = 1;\n");
+    const req = (line, column) => JSON.stringify({
+      protocol: 2, op: "signatureAt", repoRoot: root, language: "ts",
+      path: file, line, column,
+    });
+    const rec = JSON.parse(runCli(["signatureAt"], req(2, 20)).trim());
+    assert.equal(rec.signature, "Thing");
+    const atConst = JSON.parse(runCli(["signatureAt"], req(3, 1)).trim());
+    assert.match(atConst.error, /no function declaration/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("describe reports pinned typescript toolchain", () => {
   const d = JSON.parse(runCli(["--describe"], ""));
   assert.equal(d.protocol, 2);

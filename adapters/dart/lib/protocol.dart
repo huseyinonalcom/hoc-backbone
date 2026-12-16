@@ -455,6 +455,67 @@ class Read {
       };
 }
 
+class SignatureRecord {
+  const SignatureRecord({this.error, this.signature});
+
+  final String? error;
+  final String? signature;
+
+  factory SignatureRecord.fromJson(Map<String, Object?> json) => SignatureRecord(
+        error: json['error'] as String?,
+        signature: json['signature'] as String?,
+      );
+
+  Map<String, Object?> toJson() => {
+        if (error != null) 'error': error,
+        if (signature != null) 'signature': signature,
+      };
+}
+
+class SignatureRequest {
+  const SignatureRequest({
+    required this.column,
+    required this.language,
+    required this.line,
+    required this.op,
+    required this.path,
+    required this.protocol,
+    required this.repoRoot,
+    this.text,
+  });
+
+  final int column;
+  final String language;
+  final int line;
+  final String op;
+  final String path;
+  final int protocol;
+  final String repoRoot;
+  final String? text;
+
+  factory SignatureRequest.fromJson(Map<String, Object?> json) => SignatureRequest(
+        column: json['column'] as int? ?? 0,
+        language: json['language'] as String? ?? '',
+        line: json['line'] as int? ?? 0,
+        op: json['op'] as String? ?? '',
+        path: json['path'] as String? ?? '',
+        protocol: json['protocol'] as int? ?? 0,
+        repoRoot: json['repoRoot'] as String? ?? '',
+        text: json['text'] as String?,
+      );
+
+  Map<String, Object?> toJson() => {
+        'column': column,
+        'language': language,
+        'line': line,
+        'op': op,
+        'path': path,
+        'protocol': protocol,
+        'repoRoot': repoRoot,
+        if (text != null) 'text': text,
+      };
+}
+
 class Toolchain {
   const Toolchain({required this.name, required this.version});
 

@@ -126,6 +126,22 @@ type Read struct {
 	SHA256 *string `json:"sha256"`
 }
 
+type SignatureRecord struct {
+	Error     string `json:"error,omitempty"`
+	Signature string `json:"signature,omitempty"`
+}
+
+type SignatureRequest struct {
+	Column   int    `json:"column"`
+	Language string `json:"language"`
+	Line     int    `json:"line"`
+	Op       string `json:"op"`
+	Path     string `json:"path"`
+	Protocol int    `json:"protocol"`
+	RepoRoot string `json:"repoRoot"`
+	Text     string `json:"text,omitempty"`
+}
+
 type Toolchain struct {
 	Name    string `json:"name"`
 	Version string `json:"version"`

@@ -154,6 +154,87 @@ test("builds all needed adapters beside the kernel, bridge not under adapters/",
   assert.ok(fs.existsSync(path.join(serverRoot, ".backbone-built.json")));
 });
 
+test("updated bundled kernel/bridge refresh the storage copies (same version)", async (t) => {
+  const { extRoot, storage } = fakeExtension(t);
+  const state = {};
+  const { runner } = fakeRunner(state);
+  await ensureServerTree(baseOpts(extRoot, storage, runner));
+  const serverRoot = path.join(storage, "backbone");
+  const kernelDest = path.join(serverRoot, `backbone${EXT}`);
+  const bridgeDest = path.join(serverRoot, `adapter-bridge${EXT}`);
+  assert.equal(fs.readFileSync(kernelDest, "utf8"), "kernel");
+
+  // Simulate an extension update at the same version: bundled
+  // binaries change, storage copies must follow.
+  fs.writeFileSync(path.join(extRoot, `bin/${TARGET}/backbone${EXT}`), "kernel-v2");
+  fs.writeFileSync(path.join(extRoot, `bin/${TARGET}/adapter-bridge${EXT}`), "bridge-v2");
+  await ensureServerTree(baseOpts(extRoot, storage, runner));
+  assert.equal(fs.readFileSync(kernelDest, "utf8"), "kernel-v2");
+  assert.equal(fs.readFileSync(bridgeDest, "utf8"), "bridge-v2");
+});
+
+test("changed bundled adapter sources rebuild at the same version", async (t) => {
+  const { extRoot, storage } = fakeExtension(t);
+  const state = {};
+  const { runner, calls } = fakeRunner(state);
+  await ensureServerTree(baseOpts(extRoot, storage, runner));
+
+  calls.length = 0;
+  await ensureServerTree(baseOpts(extRoot, storage, runner));
+  assert.equal(calls.length, 0, "unchanged sources stay cached");
+
+  // Simulate an extension update at the same version: every
+  // adapter's bundled sources change; no payload may be reused.
+  fs.writeFileSync(
+    path.join(extRoot, `sources/${TARGET}/adapters/go/cmd/backbone-adapter-go/main.go`),
+    "package main\n// v2\n"
+  );
+  fs.writeFileSync(
+    path.join(extRoot, `sources/${TARGET}/adapters/ts/src/cli.ts`),
+    "export {};\n// v2\n"
+  );
+  fs.writeFileSync(
+    path.join(extRoot, `sources/${TARGET}/adapters/dart/lib/harvest.dart`),
+    "// harvest v2\n"
+  );
+  calls.length = 0;
+  const third = await ensureServerTree(baseOpts(extRoot, storage, runner));
+  const r = byLang(third.results);
+  assert.equal(r.go.status, "built", "go rebuilt after source change");
+  assert.equal(r.ts.status, "built", "ts rebuilt after source change");
+  assert.equal(r.dart.status, "built", "dart rebuilt after source change");
+
+  calls.length = 0;
+  const fourth = await ensureServerTree(baseOpts(extRoot, storage, runner));
+  assert.equal(calls.length, 0, "rebuilt payloads cache again");
+  for (const res of fourth.results) {
+    assert.equal(res.status, "cached", `${res.lang} cached after rebuild`);
+  }
+});
+
+test("locked storage kernel falls back to backbone-next beside the bridge", async (t) => {
+  const { extRoot, storage } = fakeExtension(t);
+  const state = {};
+  const { runner } = fakeRunner(state);
+  await ensureServerTree(baseOpts(extRoot, storage, runner));
+
+  // Simulate the destination being unrefreshable (a running server
+  // locks it on Windows) by replacing the copy with a directory,
+  // and ship a new bundled kernel at the same version.
+  const serverRoot = path.join(storage, "backbone");
+  const kernelDest = path.join(serverRoot, `backbone${EXT}`);
+  fs.rmSync(kernelDest, { force: true });
+  fs.mkdirSync(kernelDest);
+  fs.writeFileSync(path.join(extRoot, `bin/${TARGET}/backbone${EXT}`), "kernel-v2");
+
+  const { serverPath } = await ensureServerTree(baseOpts(extRoot, storage, runner));
+  const nextPath = path.join(serverRoot, `backbone-next${EXT}`);
+  assert.equal(serverPath, nextPath, "launches the fallback copy");
+  assert.equal(fs.readFileSync(nextPath, "utf8"), "kernel-v2");
+  // Bridge still lands beside the fallback kernel's directory.
+  assert.equal(fs.readFileSync(path.join(serverRoot, `adapter-bridge${EXT}`), "utf8"), "bridge");
+});
+
 test("second run is cached; forceLang rebuilds only that adapter", async (t) => {
   const { extRoot, storage } = fakeExtension(t);
   const state = {};

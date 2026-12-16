@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -67,11 +68,30 @@ func toolErr(id, msg string) error {
 // Lower evaluates and lowers the config at root (§4.2-§5). Errors are
 // *evalError or *diagnostics.ToolError; Load converts them (§15.2).
 func Lower(root string) (*Lowered, error) {
-	res, err := EvaluateConfig(root)
-	if err != nil {
+	return LowerOverlays(root, nil)
+}
+
+// LowerOverlays is Lower with editor buffer overlays (§22.3):
+// config modules present in overlays evaluate from buffer bytes.
+func LowerOverlays(root string, overlays map[string][]byte) (*Lowered, error) {
+	res, err := EvaluateConfigOverlays(root, overlays)
+	if err == nil {
+		return lowerEvaluated(root, res)
+	}
+	var me *multiEvalError
+	if res == nil || !errors.As(err, &me) {
 		return nil, err
 	}
-	return lowerEvaluated(root, res)
+	// Missing-reference errors were collected without aborting
+	// evaluation. Lowering still runs on the sentinel-poisoned
+	// value so validation errors (directories modes, unknown
+	// keys, ...) report in the same pass; the combined error
+	// leads with the evaluation failures.
+	errs := toolErrorsOf(err)
+	if _, lerr := lowerEvaluated(root, res); lerr != nil {
+		errs = append(errs, toolErrorsOf(lerr)...)
+	}
+	return nil, combineToolErrs(errs)
 }
 
 func lowerEvaluated(root string, res *EvalResult) (*Lowered, error) {
@@ -136,17 +156,28 @@ func lowerEvaluated(root string, res *EvalResult) (*Lowered, error) {
 		work["nodeTypes"] = flat
 	}
 	// §5.2: expand type objects in subjects and containment.
-	if err := expandSelectorValues(work, leaves, orderOf); err != nil {
+	if err := expandSelectorValues(work, leaves, orderOf, res.Positions); err != nil {
 		return nil, err
 	}
 	// §13.7: exactly one containment mode per directory entry;
 	// ignore MUST be true. Presence is judged on the evaluated map
-	// (typed decoding cannot tell ignore:false from absent).
+	// (typed decoding cannot tell ignore:false from absent). Every
+	// offending entry is reported, positioned at its literal.
 	if dirs, ok := work["directories"].([]any); ok {
+		var dirErrs []*diagnostics.ToolError
 		for i, item := range dirs {
 			dir, ok := item.(map[string]any)
 			if !ok {
 				continue
+			}
+			modeErr := func(msg string) {
+				te := &diagnostics.ToolError{ID: "backbone/config/directories-mode-invalid", Message: msg}
+				if res != nil {
+					if p, ok := res.Positions[identityKey(dir)]; ok {
+						te.File, te.Line, te.Col = p.File, p.Line, p.Col
+					}
+				}
+				dirErrs = append(dirErrs, te)
 			}
 			modes := 0
 			for _, k := range []string{"canContain", "canNotContain", "ignore"} {
@@ -156,13 +187,17 @@ func lowerEvaluated(root string, res *EvalResult) (*Lowered, error) {
 			}
 			idv, _ := dir["id"].(string)
 			if modes != 1 {
-				return nil, toolErr("backbone/config/directories-mode-invalid", fmt.Sprintf("directory entry %q (directories[%d]) must set exactly one of canContain, canNotContain, ignore", idv, i))
+				modeErr(fmt.Sprintf("directory entry %q (directories[%d]) must set exactly one of canContain, canNotContain, ignore", idv, i))
+				continue
 			}
 			if v, present := dir["ignore"]; present {
 				if b, isBool := v.(bool); !isBool || !b {
-					return nil, toolErr("backbone/config/directories-mode-invalid", fmt.Sprintf("directory entry %q (directories[%d]): ignore must be true", idv, i))
+					modeErr(fmt.Sprintf("directory entry %q (directories[%d]): ignore must be true", idv, i))
 				}
 			}
+		}
+		if len(dirErrs) > 0 {
+			return nil, combineToolErrs(dirErrs)
 		}
 	}
 
@@ -342,12 +377,12 @@ func flattenNodeTypes(raw any, orderOf func(any) []string) (map[string]any, []le
 // directory containment per §5.2. It mutates work in place. An
 // unknown type value expands to nothing and is caught by the usual
 // unknown-type validation (the selector error id).
-func expandSelectorValues(work map[string]any, leaves []leafInfo, orderOf func(any) []string) error {
+func expandSelectorValues(work map[string]any, leaves []leafInfo, orderOf func(any) []string, positions map[uintptr]SrcPos) error {
 	byType := map[string]string{}
 	for _, lf := range leaves {
 		byType[lf.Type] = lf.Name
 	}
-	var firstErr error
+	var errs []*diagnostics.ToolError
 	var expandOne func(v any) []any
 	expandOne = func(v any) []any {
 		switch c := v.(type) {
@@ -364,9 +399,11 @@ func expandSelectorValues(work map[string]any, leaves []leafInfo, orderOf func(a
 					if name, known := byType[s]; known {
 						return []any{name}
 					}
-					if firstErr == nil {
-						firstErr = toolErr("backbone/config/selector-unknown-type", fmt.Sprintf("unknown node type %q", s))
+					te := &diagnostics.ToolError{ID: "backbone/config/selector-unknown-type", Message: fmt.Sprintf("unknown node type %q", s)}
+					if p, ok := positions[identityKey(c)]; ok {
+						te.File, te.Line, te.Col = p.File, p.Line, p.Col
 					}
+					errs = append(errs, te)
 					return nil
 				}
 				return []any{v}
@@ -437,7 +474,7 @@ func expandSelectorValues(work map[string]any, leaves []leafInfo, orderOf func(a
 			}
 		}
 	}
-	return firstErr
+	return combineToolErrs(errs)
 }
 
 func assignSources(cfg *Config, sources map[string]string, rootSource string, leaves []leafInfo) {

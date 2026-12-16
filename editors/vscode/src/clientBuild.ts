@@ -1,4 +1,5 @@
 import { spawn } from "child_process";
+import * as crypto from "crypto";
 import * as fs from "fs";
 import * as path from "path";
 import { storageServerPath } from "./serverPath";
@@ -22,8 +23,12 @@ import { storageServerPath } from "./serverPath";
  * adapters/ payloads, exactly like the release-tree layout. Successful
  * builds are cached in the marker; failures are remembered with a
  * descriptive error and rebuilt only on retry (or when the resolved
- * toolchain path changes). A missing toolchain is reported, never
- * fatal to the other languages.
+ * toolchain path changes). The marker also records a hash of each
+ * adapter's bundled sources, so an update or reinstall at the same
+ * version rebuilds the adapters whose sources changed instead of
+ * reusing stale payloads; the kernel and bridge refresh by content
+ * comparison on every activation. A missing toolchain is reported,
+ * never fatal to the other languages.
  */
 
 export type AdapterLang = "go" | "ts" | "dart";
@@ -48,6 +53,8 @@ export interface AdapterBuildResult {
   error?: string;
   /** Non-fatal degradation (e.g. dart compile fell back to sources). */
   warning?: string;
+  /** Hash of the bundled adapter sources this result was built from. */
+  sourceHash?: string;
 }
 
 export interface ProcessResult {
@@ -89,6 +96,8 @@ interface MarkerEntry {
   payloadPath?: string;
   error?: string;
   warning?: string;
+  /** Hash of the bundled sources the payload was built from. */
+  sourceHash?: string;
 }
 
 interface BuildMarker {
@@ -155,6 +164,116 @@ function failureError(what: string, exe: string, res: ProcessResult): string {
   const detail = tail(res.stderr || res.stdout);
   const head = `${what} failed (${exe} exited ${res.code})`;
   return detail === "" ? head : `${head}:\n${detail}`;
+}
+
+function collectSourceFiles(root: string, out: string[]): void {
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(root, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  entries.sort((a, b) => a.name.localeCompare(b.name));
+  for (const e of entries) {
+    if (e.name === ".gocache") {
+      continue;
+    }
+    const p = path.join(root, e.name);
+    if (e.isDirectory()) {
+      collectSourceFiles(p, out);
+    } else if (e.isFile()) {
+      out.push(p);
+    }
+  }
+}
+
+// adapterSourceHash hashes the bundled source files that feed one
+// adapter's on-client build. The marker records it per language,
+// so an extension update or reinstall at the same version — where
+// the version-keyed marker alone would reuse stale payloads —
+// rebuilds exactly the adapters whose sources changed. A marker
+// written before source hashing has no hash and never matches, so
+// those payloads rebuild once and record it.
+function adapterSourceHash(sourcesDir: string, lang: AdapterLang): string {
+  const files: string[] = [];
+  const walk = (rel: string): void =>
+    collectSourceFiles(path.join(sourcesDir, rel), files);
+  const one = (rel: string): void => {
+    const p = path.join(sourcesDir, rel);
+    if (fs.existsSync(p)) {
+      files.push(p);
+    }
+  };
+  if (lang === "go") {
+    walk(path.join("adapters", "go"));
+  } else if (lang === "ts") {
+    walk(path.join("adapters", "ts", "src"));
+    one(path.join("adapters", "ts", "tsconfig.json"));
+    one(path.join("adapters", "ts", "package.json"));
+    one(path.join("adapters", "ts", "node_modules", "typescript", "package.json"));
+    one(path.join("node_modules", "typescript", "package.json"));
+  } else {
+    walk(path.join("adapters", "dart", "bin"));
+    walk(path.join("adapters", "dart", "lib"));
+    one(path.join("adapters", "dart", "pubspec.yaml"));
+    one(path.join("adapters", "dart", "pubspec.lock"));
+  }
+  files.sort();
+  const h = crypto.createHash("sha256");
+  for (const f of files) {
+    h.update(path.relative(sourcesDir, f).split(path.sep).join("/"));
+    h.update("\0");
+    try {
+      h.update(fs.readFileSync(f));
+    } catch {
+      // Vanished mid-walk: the path alone still perturbs the hash.
+    }
+    h.update("\0");
+  }
+  return h.digest("hex");
+}
+
+// sameFileBytes compares by size, then SHA-256.
+function sameFileBytes(a: string, b: string): boolean {
+  try {
+    if (fs.statSync(a).size !== fs.statSync(b).size) {
+      return false;
+    }
+    const ha = crypto.createHash("sha256").update(fs.readFileSync(a)).digest("hex");
+    const hb = crypto.createHash("sha256").update(fs.readFileSync(b)).digest("hex");
+    return ha === hb;
+  } catch {
+    return false;
+  }
+}
+
+type RefreshOutcome = "current" | "copied" | "failed";
+
+// refreshBundledBinary copies src over dest when dest is missing
+// or its contents differ. A failed copy (typically a running
+// server locking the destination on Windows) logs a warning and
+// reports "failed" so the caller can fall back to another path
+// instead of launching the stale copy.
+function refreshBundledBinary(
+  src: string,
+  dest: string,
+  label: string,
+  log: (message: string) => void
+): RefreshOutcome {
+  if (fs.existsSync(dest) && sameFileBytes(src, dest)) {
+    return "current";
+  }
+  try {
+    fs.copyFileSync(src, dest);
+    return "copied";
+  } catch (err) {
+    log(
+      `warning: could not refresh the bundled ${label} at ${dest} ` +
+        `(${err instanceof Error ? err.message : String(err)}); ` +
+        `a running Backbone server may hold it`
+    );
+    return "failed";
+  }
 }
 
 function chmodExecutable(p: string, platform: string): void {
@@ -236,22 +355,50 @@ export async function ensureServerTree(
       : undefined;
 
   // Base assembly: kernel + bridge beside each other, trees/ sibling.
-  if (!fs.existsSync(kernelDest) || !fs.existsSync(bridgeDest)) {
-    const kernelSrc = path.join(bundledDir, `backbone${ext}`);
-    const bridgeSrc = path.join(bundledDir, `adapter-bridge${ext}`);
-    if (!fs.existsSync(kernelSrc) || !fs.existsSync(bridgeSrc)) {
-      throw new Error(
-        `bundled server binaries not found under ${bundledDir} ` +
-          `(expected backbone${ext} and adapter-bridge${ext}); the extension install is incomplete`
+  // The storage copies refresh whenever the bundled binaries'
+  // contents change — an extension update at the same version (the
+  // marker below keys on version) must not keep launching the
+  // previously assembled kernel. A copy that fails because a
+  // server from another window is running the destination keeps
+  // the stale binary for this activation and logs a warning.
+  const kernelSrc = path.join(bundledDir, `backbone${ext}`);
+  const bridgeSrc = path.join(bundledDir, `adapter-bridge${ext}`);
+  if (!fs.existsSync(kernelSrc) || !fs.existsSync(bridgeSrc)) {
+    throw new Error(
+      `bundled server binaries not found under ${bundledDir} ` +
+        `(expected backbone${ext} and adapter-bridge${ext}); the extension install is incomplete`
+    );
+  }
+  fs.mkdirSync(serverRoot, { recursive: true });
+  fs.mkdirSync(path.join(serverRoot, "adapters"), { recursive: true });
+  const kernelOutcome = refreshBundledBinary(kernelSrc, kernelDest, "kernel", log);
+  const bridgeOutcome = refreshBundledBinary(bridgeSrc, bridgeDest, "bridge", log);
+  if (kernelOutcome === "copied") {
+    chmodExecutable(kernelDest, platform);
+  }
+  if (bridgeOutcome === "copied") {
+    chmodExecutable(bridgeDest, platform);
+  }
+  if (kernelOutcome === "copied" || bridgeOutcome === "copied") {
+    log(`assembled kernel + bridge in ${serverRoot}`);
+  }
+  // When the storage kernel cannot be replaced (a server in
+  // another window is running it), launch a sibling fallback copy
+  // instead: it sits beside the storage bridge, which routes to
+  // the storage adapter payloads, so the update takes effect in
+  // this window without waiting for every window to reload. The
+  // primary name refreshes again on a later activation.
+  let launchKernelPath = kernelDest;
+  if (kernelOutcome === "failed") {
+    const nextPath = path.join(serverRoot, `backbone-next${ext}`);
+    if (refreshBundledBinary(kernelSrc, nextPath, "kernel (next)", log) !== "failed") {
+      chmodExecutable(nextPath, platform);
+      launchKernelPath = nextPath;
+      log(
+        `warning: launching ${path.basename(nextPath)} because ${path.basename(kernelDest)} ` +
+          `could not be refreshed; close other windows or reload to consolidate`
       );
     }
-    fs.mkdirSync(serverRoot, { recursive: true });
-    fs.mkdirSync(path.join(serverRoot, "adapters"), { recursive: true });
-    fs.copyFileSync(kernelSrc, kernelDest);
-    fs.copyFileSync(bridgeSrc, bridgeDest);
-    chmodExecutable(kernelDest, platform);
-    chmodExecutable(bridgeDest, platform);
-    log(`assembled kernel + bridge in ${serverRoot}`);
   }
 
   const payloadDirFor = (lang: AdapterLang) =>
@@ -407,20 +554,22 @@ export async function ensureServerTree(
 
   const record = (r: AdapterBuildResult): void => {
     results.push(r);
+    const prevEntry = prev?.results[r.lang];
     if (r.status === "built" || r.status === "cached") {
       // Carry over any previous warning for cached entries.
-      const prevEntry = prev?.results[r.lang];
       markerResults[r.lang] = {
         status: "built",
         toolchain: r.toolchain ?? prevEntry?.toolchain,
         payloadPath: r.payloadPath ?? prevEntry?.payloadPath,
         warning: r.warning ?? prevEntry?.warning,
+        sourceHash: r.sourceHash ?? prevEntry?.sourceHash,
       };
     } else if (r.status === "failed") {
       markerResults[r.lang] = {
         status: "failed",
         toolchain: r.toolchain,
         error: r.error,
+        sourceHash: r.sourceHash ?? prevEntry?.sourceHash,
       };
     } else if (r.status === "no-toolchain") {
       markerResults[r.lang] = { status: "no-toolchain", error: r.error };
@@ -442,12 +591,15 @@ export async function ensureServerTree(
     const prevEntry = prev?.results[lang];
     const forced =
       opts.forceAll === true || opts.forceLang === lang;
+    const sourceHash = adapterSourceHash(sourcesDir, lang);
+    const sourcesUnchanged = prevEntry?.sourceHash === sourceHash;
 
     if (
       !forced &&
       prevEntry?.status === "built" &&
       toolchain !== undefined &&
       toolchain === prevEntry.toolchain &&
+      sourcesUnchanged &&
       payloadExists(lang)
     ) {
       record({
@@ -456,19 +608,22 @@ export async function ensureServerTree(
         toolchain: prevEntry.toolchain,
         payloadPath: prevEntry.payloadPath,
         warning: prevEntry.warning,
+        sourceHash,
       });
       continue;
     }
 
-    // Remembered failures stay failed until an explicit retry or a
-    // changed toolchain path, so activation does not re-run a broken
-    // build (and re-prompt) on every window open.
+    // Remembered failures stay failed until an explicit retry, a
+    // changed toolchain path, or changed bundled sources, so
+    // activation does not re-run a broken build (and re-prompt) on
+    // every window open, while an update still gets its retry.
     if (
       !forced &&
       prevEntry &&
       prevEntry.status !== "built" &&
       toolchain !== undefined &&
-      toolchain === prevEntry.toolchain
+      toolchain === prevEntry.toolchain &&
+      sourcesUnchanged
     ) {
       record({
         lang,
@@ -476,6 +631,7 @@ export async function ensureServerTree(
         toolchain: prevEntry.toolchain,
         error: prevEntry.error,
         warning: "Kept from the previous build; use Retry to rebuild.",
+        sourceHash,
       });
       continue;
     }
@@ -494,6 +650,7 @@ export async function ensureServerTree(
 
     try {
       const built = await builders[lang](toolchain);
+      built.sourceHash = sourceHash;
       record(built);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -502,6 +659,7 @@ export async function ensureServerTree(
         status: "failed",
         toolchain,
         payloadPath: payloadDirFor(lang),
+        sourceHash,
         error:
           `${LABELS[lang]} adapter build failed. ` +
           `See the Backbone Adapters output for the full log; ` +
@@ -519,5 +677,5 @@ export async function ensureServerTree(
   fs.mkdirSync(serverRoot, { recursive: true });
   fs.writeFileSync(markerPath, JSON.stringify(marker, null, 2) + "\n", "utf8");
 
-  return { serverPath: kernelDest, results };
+  return { serverPath: launchKernelPath, results };
 }

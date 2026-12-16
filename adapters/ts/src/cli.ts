@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { describe } from "./describe.js";
-import { harvest, parseFiles, newAPI } from "./harvest.js";
-import type { HarvestRequest, ParseRequest } from "./protocol.js";
+import { harvest, parseFiles, signatureAt, newAPI } from "./harvest.js";
+import type { HarvestRequest, ParseRequest, SignatureRequest } from "./protocol.js";
 
 async function readStdin(): Promise<string> {
   const chunks: Buffer[] = [];
@@ -52,7 +52,24 @@ async function main(): Promise<void> {
       process.exit(1);
     }
   }
-  process.stderr.write("usage: backbone-adapter-ts --describe | harvest | parse\n");
+  if (args.length === 1 && args[0] === "signatureAt") {
+    try {
+      const req = JSON.parse(await readStdin()) as SignatureRequest;
+      if (req.protocol !== 2 || req.op !== "signatureAt" || req.language !== "ts") {
+        process.stderr.write(`backbone-adapter-ts: unsupported signatureAt request\n`);
+        process.exit(1);
+      }
+      const root = req.repoRoot || process.cwd();
+      const api = await newAPI(root);
+      const rec = await signatureAt(api, root, req);
+      process.stdout.write(JSON.stringify(rec) + "\n");
+      process.exit(0);
+    } catch (e) {
+      process.stderr.write(`backbone-adapter-ts: signatureAt failed: ${(e as Error)?.message ?? e}\n`);
+      process.exit(1);
+    }
+  }
+  process.stderr.write("usage: backbone-adapter-ts --describe | harvest | parse | signatureAt\n");
   process.exit(2);
 }
 

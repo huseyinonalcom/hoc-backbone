@@ -59,6 +59,8 @@ func Generate() (map[string][]byte, error) {
 		reflect.TypeOf(adapterclient.ParseRequest{}),
 		reflect.TypeOf(adapterclient.ParseRecord{}),
 		reflect.TypeOf(adapterclient.ParseError{}),
+		reflect.TypeOf(adapterclient.SignatureRequest{}),
+		reflect.TypeOf(adapterclient.SignatureRecord{}),
 	} {
 		anyOf = append(anyOf, g.schemaFor(t))
 	}
@@ -241,6 +243,8 @@ var constFields = map[string]any{
 	"protocol.HarvestRequest.op":         "harvest",
 	"protocol.ParseRequest.protocol":     2,
 	"protocol.ParseRequest.op":           "parse",
+	"protocol.SignatureRequest.protocol": 2,
+	"protocol.SignatureRequest.op":       "signatureAt",
 	"protocol.Describe.protocol":         2,
 	"protocol.HarvestRecord.generated":   true,
 	"protocol.HarvestRecord.skipped":     "build-constraints",
