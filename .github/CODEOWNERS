@@ -1,0 +1,5 @@
+# Require owner approval for all changes.
+* @huseyinonalcom
+
+# Protect the ownership configuration itself.
+/.github/CODEOWNERS @huseyinonalcom

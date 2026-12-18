@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -324,7 +325,11 @@ func TestServeWatchedConfigFile(t *testing.T) {
 	// Rewrite the config message and notify via watched files.
 	_, uri2, cfg2 := goFixtureIn(t, dir, "found two")
 	_ = uri2
-	cfgURI := "file:///" + filepath.ToSlash(cfgPath)
+	cfgPathSlash := filepath.ToSlash(cfgPath)
+	if !strings.HasPrefix(cfgPathSlash, "/") {
+		cfgPathSlash = "/" + cfgPathSlash
+	}
+	cfgURI := (&url.URL{Scheme: "file", Path: cfgPathSlash}).String()
 	_ = cfg2
 	_, _ = io.WriteString(inW, frame(`{"jsonrpc":"2.0","method":"workspace/didChangeWatchedFiles","params":{"changes":[{"uri":"`+cfgURI+`","type":2}]}}`))
 	waitForOutput(t, out, "found two")
@@ -433,7 +438,11 @@ func TestServeInvalidConfigDiag(t *testing.T) {
 		_, _ = io.WriteString(inW, frame(m))
 	}
 	waitForOutput(t, out, "found one")
-	cfgURI := "file:///" + filepath.ToSlash(cfgPath)
+	cfgPathSlash := filepath.ToSlash(cfgPath)
+	if !strings.HasPrefix(cfgPathSlash, "/") {
+		cfgPathSlash = "/" + cfgPathSlash
+	}
+	cfgURI := (&url.URL{Scheme: "file", Path: cfgPathSlash}).String()
 	notifyWatched := func() {
 		_, _ = io.WriteString(inW, frame(`{"jsonrpc":"2.0","method":"workspace/didChangeWatchedFiles","params":{"changes":[{"uri":"`+cfgURI+`","type":2}]}}`))
 	}
@@ -574,7 +583,11 @@ func TestServeConfigBufferEditWarns(t *testing.T) {
 	if !strings.Contains(out.String(), `"save":true`) {
 		t.Fatalf("initialize reply does not advertise save sync:\n%s", out.String())
 	}
-	cfgURI := "file:///" + filepath.ToSlash(cfgPath)
+	cfgPathSlash := filepath.ToSlash(cfgPath)
+	if !strings.HasPrefix(cfgPathSlash, "/") {
+		cfgPathSlash = "/" + cfgPathSlash
+	}
+	cfgURI := (&url.URL{Scheme: "file", Path: cfgPathSlash}).String()
 	// Open the config in a buffer and break it (disk stays valid).
 	_, _ = io.WriteString(inW, frame(`{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"`+cfgURI+`","languageId":"typescript","version":1,"text":`+jsonString(invalidConfigText())+`}}}`))
 	waitForOutput(t, out, `"code":"backbone/config/directories-mode-invalid"`)
@@ -612,7 +625,11 @@ func TestServeConfigDiagSurvivesOpen(t *testing.T) {
 	}
 	code := `"code":"backbone/config/directories-mode-invalid"`
 	waitForCount(t, out, code, 1)
-	cfgURI := "file:///" + filepath.ToSlash(cfgPath)
+	cfgPathSlash := filepath.ToSlash(cfgPath)
+	if !strings.HasPrefix(cfgPathSlash, "/") {
+		cfgPathSlash = "/" + cfgPathSlash
+	}
+	cfgURI := (&url.URL{Scheme: "file", Path: cfgPathSlash}).String()
 	_, _ = io.WriteString(inW, frame(`{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"`+cfgURI+`","languageId":"typescript","version":1,"text":`+jsonString(invalidConfigText())+`}}}`))
 	// The local run for the opened config re-reports the error; the
 	// diagnostic must be published again after the open (the open's

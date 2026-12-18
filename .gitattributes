@@ -1,0 +1,3 @@
+# Fixture content hashes are computed over exact file bytes; pin
+# fixture checkouts to LF so goldens match on every platform.
+conformance/fixtures/** text eol=lf

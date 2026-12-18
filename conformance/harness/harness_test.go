@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -29,9 +30,15 @@ import (
 
 var updateGoldens = flag.Bool("update", false, "rewrite expected/ goldens from actual output")
 
+// platformPkgRx matches the @typescript platform-package segment
+// (typescript-win32-x64, typescript-darwin-arm64, ...); adapter
+// records embed host-absolute paths under it, so goldens scrub the
+// host prefix and platform segment to stay machine-independent.
+var platformPkgRx = regexp.MustCompile(`typescript-(win32|darwin|linux)-(x64|arm64)/`)
+
 var (
-	backboneExe string
-	bridgeExe   string
+	backboneExe   string
+	bridgeExe     string
 	tsStaged      bool
 	dartStaged    bool
 	runtimeStaged bool
@@ -270,14 +277,14 @@ type area struct {
 	Requires   string   `json:"requires,omitempty"`
 	WarmDelete []string `json:"warmDelete,omitempty"`
 	Expect     struct {
-		ExitCode              int    `json:"exitCode"`
-		Stdout                string `json:"stdout"`
-		StdoutEqualsArtifact  string `json:"stdoutEqualsArtifact,omitempty"`
-		StderrContains        string `json:"stderrContains,omitempty"`
-		Note                  bool   `json:"note,omitempty"`
-		Warm                  bool   `json:"warm,omitempty"`
-		Absent                []string `json:"absent,omitempty"`
-		Artifacts             []struct {
+		ExitCode             int      `json:"exitCode"`
+		Stdout               string   `json:"stdout"`
+		StdoutEqualsArtifact string   `json:"stdoutEqualsArtifact,omitempty"`
+		StderrContains       string   `json:"stderrContains,omitempty"`
+		Note                 bool     `json:"note,omitempty"`
+		Warm                 bool     `json:"warm,omitempty"`
+		Absent               []string `json:"absent,omitempty"`
+		Artifacts            []struct {
 			Path   string `json:"path"`
 			Golden string `json:"golden"`
 		} `json:"artifacts,omitempty"`
@@ -355,6 +362,9 @@ func runImplemented(t *testing.T, src string, a area) {
 	t.Helper()
 	if a.Requires == "ts" && !tsStaged {
 		t.Skip("TS adapter payload not staged (node/npm unavailable)")
+	}
+	if a.Requires == "dart" && !dartStaged {
+		t.Skip("Dart adapter payload not staged (dart unavailable)")
 	}
 	if a.Expect.Warm {
 		runWarmProperty(t, src, a)
@@ -503,6 +513,22 @@ func replayHarvest(t *testing.T, dest string, reqRaw []byte) []byte {
 	return stdout.Bytes()
 }
 
+// scrubAdapterPaths removes host-absolute prefixes (fixture temp
+// dir, repo root) and the @typescript platform-package segment
+// from adapter records so goldens are machine-independent.
+func scrubAdapterPaths(t *testing.T, dest string, b []byte) []byte {
+	t.Helper()
+	root, err := moduleRootAbs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	for _, p := range []string{filepath.ToSlash(dest) + "/", filepath.ToSlash(root) + "/"} {
+		s = strings.ReplaceAll(s, p, "")
+	}
+	return []byte(platformPkgRx.ReplaceAllLiteralString(s, "typescript-<platform>/"))
+}
+
 // runAdapterFixture replays a recorded harvest request through the
 // bridge and compares the NDJSON record sequence (§24 adapter layer).
 func runAdapterFixture(t *testing.T, src string, a area) {
@@ -522,6 +548,7 @@ func runAdapterFixture(t *testing.T, src string, a area) {
 		t.Fatal(err)
 	}
 	actual := normalizeNDJSON(t, replayHarvest(t, dest, reqRaw))
+	actual = scrubAdapterPaths(t, dest, actual)
 	goldenPath := filepath.Join(src, "expected.ndjson")
 	if *updateGoldens {
 		if err := os.WriteFile(goldenPath, actual, 0o644); err != nil {
