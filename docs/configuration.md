@@ -66,9 +66,59 @@ names and `languagePrimitives.…` terms. A directory entry may
 also declare `languages` (for example `["ts"]`): the kernel then
 groups the directory's scanned filepaths under those languages
 when handing them to the adapter bridge, instead of grouping by
-file extension. Rule conditions use
-predicates over `node.*`, `caller.*`, and `rule.*` paths (operators
-include `exists`, `equals`, `in`, `matches`, `lt`/`lte`/`gt`/`gte`).
+file extension.
+
+Every selector position (rule `subject`, the call forms `canCall`,
+`canNotCall`, `canBeCalledBy`, `canNotBeCalledBy`, directory
+containment, and ignore `edgeTo`) accepts a node type name, a
+`languagePrimitives.…` term, or a reference into the `nodeTypes`
+tree: a leaf stands for its node type, a group for every leaf below
+it.
+
+## Rule predicates
+
+Rule conditions use predicates over paths such as `node.*`,
+`caller.*`, `callee.*` and `rule.*` (operators include `exists`,
+`equals`, `in`, `contains`, `matches`, `lt`/`lte`/`gt`/`gte`).
+
+A path segment applied to an array reads that segment from every
+element and collects the results, flattening array results one
+level; elements without it are skipped, and a path that resolves on
+no element is absent. With props `DBFunctions: [db1, db2]`,
+`node.props.DBFunctions.ref` is the list of the referenced ids, so
+
+```ts
+{ not: { operand: "caller.props.DBFunctions.ref", op: "contains", value: { $ref: "callee.backbone-id" } } }
+```
+
+holds when the caller does not declare the callee. An index
+(`node.props.DBFunctions[0].ref`) still selects one element.
+
+A node's `type` is the node type's key in `nodeTypes` (`DbFunction`
+for `DbFunction: { type: "DBFunction" }`), not its tracked type.
+Values compared with a node type path (`node.type`, `caller.type`,
+`callee.type`, `target.type`, `caller.nodeType`,
+`rule.subjects.type`) may be written as names or as references into
+`nodeTypes`, which lower to names (a group to the list of its leaf
+names). A literal that names no node type is a
+`backbone/config/rule-invalid` error, since such a comparison could
+never match.
+
+Only references to nodes in props are declarations: they produce a
+declared `contains` edge and no `call` edge. A props reference to a
+plain function (a named handler) is followed, so the calls made
+through it count as the node's calls.
+
+## Language server
+
+The editor extension runs `backbone lsp`. Each full run (at startup,
+on save, and when a watched config or source file changes outside an
+editor) publishes graph-wide results to every file that has them,
+open or not, and clears files whose results are gone. Open buffers
+also get file-local results while typing. With `lsp.graphDiagnostics`
+at its default `"withholdStaleFiles"`, results for a file whose
+current text differs from what the last run analysed are withheld
+until the next run; `"showStale"` shows them marked `(stale)`.
 
 ## Tracked types
 

@@ -275,6 +275,33 @@ func fixtureSrc() string {
 	return "package src\n\ntype In struct{ ID string }\ntype Thing struct{ ID string }\n\nfunc MakeThing(in In) *Thing { return &Thing{ID: in.ID} }\n\nvar X = MakeThing(In{ID: \"x\"})\n"
 }
 
+// Graph-wide results reach files that were never opened, and an
+// external edit to such a file (a watched change) reruns the pipeline
+// and clears the results it fixed.
+func TestServePublishesClosedFiles(t *testing.T) {
+	dir, _, _ := goFixture(t, "closed thing")
+	abs := filepath.Join(dir, "src", "a.go")
+	uri := pathToURI(abs)
+	inW, out, done := serveFixture(t, dir)
+	for _, m := range []string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"rootUri":"` + pathToURI(dir) + `"}}`,
+		`{"jsonrpc":"2.0","method":"initialized","params":{}}`,
+	} {
+		_, _ = io.WriteString(inW, frame(m))
+	}
+	waitForOutput(t, out, "closed thing")
+	if !strings.Contains(out.String(), `"uri":"`+uri+`"`) {
+		t.Fatalf("closed-file diagnostics not published under %s:\n%s", uri, out.String())
+	}
+	fixed := "package src\n\ntype In struct{ ID string }\ntype Thing struct{ ID string }\n\nfunc MakeThing(in In) *Thing { return &Thing{ID: in.ID} }\n"
+	if err := os.WriteFile(abs, []byte(fixed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.WriteString(inW, frame(`{"jsonrpc":"2.0","method":"workspace/didChangeWatchedFiles","params":{"changes":[{"uri":"`+uri+`","type":2}]}}`))
+	waitForOutput(t, out, `{"diagnostics":[],"uri":"`+uri+`"}`)
+	shutdownServer(t, inW, done)
+}
+
 // TestServeWatchedConfigFile (§22.3): a didChangeWatchedFiles for
 // the config file triggers a debounced full run that picks up the
 // new configuration.

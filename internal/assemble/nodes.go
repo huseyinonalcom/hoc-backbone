@@ -1,6 +1,7 @@
 package assemble
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strconv"
@@ -267,8 +268,40 @@ func exprRange(v any) *ir.Range {
 			r := *rng
 			return &r
 		}
+	case map[string]any:
+		start, okStart := posOf(rng["start"])
+		end, okEnd := posOf(rng["end"])
+		if okStart && okEnd {
+			return &ir.Range{Start: start, End: end}
+		}
 	}
 	return nil
+}
+
+// posOf reads a decoded JSON position ([line, col]).
+func posOf(v any) (ir.Pos, bool) {
+	arr, isArr := v.([]any)
+	if !isArr || len(arr) != 2 {
+		return ir.Pos{}, false
+	}
+	var p ir.Pos
+	for i, el := range arr {
+		switch n := el.(type) {
+		case float64:
+			p[i] = int(n)
+		case int:
+			p[i] = n
+		case json.Number:
+			x, err := n.Int64()
+			if err != nil {
+				return ir.Pos{}, false
+			}
+			p[i] = int(x)
+		default:
+			return ir.Pos{}, false
+		}
+	}
+	return p, true
 }
 
 func appendSegCopy(segs []any, seg any) []any {

@@ -147,18 +147,21 @@ func lowerEvaluated(root string, res *EvalResult) (*Lowered, error) {
 	}
 	// §5.1: flatten the nodeTypes tree.
 	var leaves []leafInfo
+	var typeRefs map[uintptr]any
 	if raw, present := work["nodeTypes"]; present && raw != nil {
 		flat, ls, err := flattenNodeTypes(raw, orderOf)
 		if err != nil {
 			return nil, err
 		}
 		leaves = ls
+		typeRefs = nodeTypeRefs(raw, orderOf)
 		work["nodeTypes"] = flat
 	}
-	// §5.2: expand type objects in subjects and containment.
+	// §5.2: expand type objects in every selector position.
 	if err := expandSelectorValues(work, leaves, orderOf, res.Positions); err != nil {
 		return nil, err
 	}
+	expandPredicateValues(work, typeRefs)
 	// §13.7: exactly one containment mode per directory entry;
 	// ignore MUST be true. Presence is judged on the evaluated map
 	// (typed decoding cannot tell ignore:false from absent). Every
@@ -373,8 +376,101 @@ func flattenNodeTypes(raw any, orderOf func(any) []string) (map[string]any, []le
 	return flat, leaves, nil
 }
 
-// expandSelectorValues expands node type objects in rule subjects and
-// directory containment per §5.2. It mutates work in place. An
+// nodeTypeRefs maps the identity of every object in the evaluated
+// nodeTypes tree to what a reference to it means as a predicate value:
+// a leaf stands for its name, a group (and the root) for the names of
+// the leaves below it in tree order.
+func nodeTypeRefs(raw any, orderOf func(any) []string) map[uintptr]any {
+	refs := map[uintptr]any{}
+	var walk func(obj map[string]any) []any
+	walk = func(obj map[string]any) []any {
+		names := []any{}
+		for _, key := range orderedKeys(obj, orderOf) {
+			child, isObj := obj[key].(map[string]any)
+			if !isObj {
+				continue
+			}
+			if _, isLeaf := child["type"]; isLeaf {
+				refs[identityKey(child)] = key
+				names = append(names, key)
+				continue
+			}
+			names = append(names, walk(child)...)
+		}
+		refs[identityKey(obj)] = names
+		return names
+	}
+	if top, isObj := raw.(map[string]any); isObj {
+		walk(top)
+	}
+	return refs
+}
+
+// expandPredicateValues replaces references into the nodeTypes tree
+// inside rule predicate values with node type names: a leaf becomes its
+// name and a group the list of its leaf names, spliced into an
+// enclosing array. Only object identity counts, so a literal
+// { type: … } stays data. It mutates work in place.
+func expandPredicateValues(work map[string]any, refs map[uintptr]any) {
+	if len(refs) == 0 {
+		return
+	}
+	expand := func(v any) any {
+		if r, isRef := refs[identityKey(v)]; isRef {
+			return r
+		}
+		arr, isArr := v.([]any)
+		if !isArr {
+			return v
+		}
+		out := make([]any, 0, len(arr))
+		for _, el := range arr {
+			r, isRef := refs[identityKey(el)]
+			if !isRef {
+				out = append(out, el)
+				continue
+			}
+			if names, isGroup := r.([]any); isGroup {
+				out = append(out, names...)
+			} else {
+				out = append(out, r)
+			}
+		}
+		return out
+	}
+	var walk func(p any)
+	walk = func(p any) {
+		m, isObj := p.(map[string]any)
+		if !isObj {
+			return
+		}
+		for _, k := range []string{"allOf", "anyOf"} {
+			if list, isList := m[k].([]any); isList {
+				for _, el := range list {
+					walk(el)
+				}
+			}
+		}
+		if not, present := m["not"]; present {
+			walk(not)
+		}
+		if v, present := m["value"]; present {
+			m["value"] = expand(v)
+		}
+	}
+	rules, _ := work["rules"].([]any)
+	for _, item := range rules {
+		rule, _ := item.(map[string]any)
+		cond, _ := rule["condition"].(map[string]any)
+		if where, present := cond["where"]; present {
+			walk(where)
+		}
+	}
+}
+
+// expandSelectorValues expands node type objects in every selector
+// position per §5.2: rule subjects, call forms, directory containment
+// and ignore edgeTo. It mutates work in place. An
 // unknown type value expands to nothing and is caught by the usual
 // unknown-type validation (the selector error id).
 func expandSelectorValues(work map[string]any, leaves []leafInfo, orderOf func(any) []string, positions map[uintptr]SrcPos) error {
@@ -427,7 +523,7 @@ func expandSelectorValues(work map[string]any, leaves []leafInfo, orderOf func(a
 		}
 	}
 	expandList := func(list []any) []any {
-		var out []any
+		out := make([]any, 0, len(list))
 		for _, item := range list {
 			out = append(out, expandOne(item)...)
 		}
@@ -454,6 +550,22 @@ func expandSelectorValues(work map[string]any, leaves []leafInfo, orderOf func(a
 			if rule, ok := item.(map[string]any); ok {
 				if subj, present := rule["subject"]; present {
 					rule["subject"] = selectorList(subj)
+				}
+				if cond, ok := rule["condition"].(map[string]any); ok {
+					for _, key := range []string{"canCall", "canNotCall", "canBeCalledBy", "canNotBeCalledBy"} {
+						if list, ok := cond[key].([]any); ok {
+							cond[key] = expandList(list)
+						}
+					}
+				}
+			}
+		}
+	}
+	if ignores, ok := work["ignore"].([]any); ok {
+		for _, item := range ignores {
+			if entry, ok := item.(map[string]any); ok {
+				if to, present := entry["edgeTo"]; present {
+					entry["edgeTo"] = selectorList(to)
 				}
 			}
 		}

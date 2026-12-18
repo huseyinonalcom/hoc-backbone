@@ -1,7 +1,8 @@
 // Package lsp is the language server (§22.3): full pipeline runs on
-// save (debounced, superseding runs cancel), file-local diagnostics
-// from buffer overlays on change, and freshness-aware graph
-// diagnostics.
+// save and on external file changes (debounced, superseding runs
+// cancel), file-local diagnostics from buffer overlays on change, and
+// freshness-aware graph diagnostics for every file with results, open
+// or not.
 package lsp
 
 import (
@@ -14,9 +15,11 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,6 +31,7 @@ import (
 	"github.com/huseyinonalcom/hoc-backbone/internal/diagnostics"
 	"github.com/huseyinonalcom/hoc-backbone/internal/ir"
 	"github.com/huseyinonalcom/hoc-backbone/internal/lifecycle"
+	"github.com/huseyinonalcom/hoc-backbone/internal/scan"
 	"github.com/huseyinonalcom/hoc-backbone/internal/version"
 )
 
@@ -35,6 +39,18 @@ const (
 	fullDebounce  = 1000 * time.Millisecond
 	localDebounce = 250 * time.Millisecond
 )
+
+// sourceExtensions are the file extensions of every enabled language;
+// creating or deleting such a file can change the scan set.
+var sourceExtensions = func() map[string]bool {
+	out := map[string]bool{}
+	for _, exts := range scan.EnabledLanguages() {
+		for _, ext := range exts {
+			out[ext] = true
+		}
+	}
+	return out
+}()
 
 type rpcError struct {
 	Code    int    `json:"code"`
@@ -97,10 +113,48 @@ type server struct {
 	pendingConfig   []configDiagEntry
 	publishedConfig map[string][]lspDiagnostic
 
-	fullGen    atomic.Int64
-	fullTimer  *time.Timer
-	lastFull   *lifecycle.FullOutput
+	fullGen   atomic.Int64
+	fullTimer *time.Timer
+	lastFull  *lifecycle.FullOutput
+	lastIndex *graphIndex
+	// graphURIs are the documents the last full run published
+	// graph-wide results to, so the next run clears the ones that
+	// no longer have any.
+	graphURIs  map[string]bool
 	shutdownOK bool
+}
+
+// graphIndex is a full run's results grouped by file, each with its
+// presentation range resolved once (§22.3).
+type graphIndex struct {
+	hashes     map[string]string // scanned file -> contentHash
+	kept       map[string][]placedResult
+	suppressed map[string][]placedResult
+}
+
+type placedResult struct {
+	r   ir.Result
+	rng *ir.Range
+}
+
+func newGraphIndex(out *lifecycle.FullOutput) *graphIndex {
+	ix := &graphIndex{hashes: map[string]string{}, kept: map[string][]placedResult{}, suppressed: map[string][]placedResult{}}
+	if out == nil || out.Doc == nil {
+		return ix
+	}
+	for _, f := range out.Doc.Files {
+		ix.hashes[f.Path] = f.ContentHash
+	}
+	place := func(into map[string][]placedResult, results []ir.Result) {
+		for _, r := range results {
+			if file, rng := resultFileRange(out, r); file != "" {
+				into[file] = append(into[file], placedResult{r: r, rng: rng})
+			}
+		}
+	}
+	place(ix.kept, out.Kept)
+	place(ix.suppressed, out.Suppressed)
+	return ix
 }
 
 // Serve runs the LSP server over in/out (§22.3) and returns the
@@ -482,9 +536,11 @@ func (s *server) onDidSave(params json.RawMessage) {
 	s.scheduleFull(fullDebounce)
 }
 
-// onDidChangeWatchedFiles (§22.3 config-module trigger): a change
-// to any config module the last full run loaded (or the root config
-// file) schedules a debounced full run.
+// onDidChangeWatchedFiles schedules a debounced full run for changes
+// made outside editor buffers (another tool, a checkout): a change to
+// any config module the last full run loaded (or the root config
+// file), a change to a scanned file, or a source file created or
+// deleted under the root.
 func (s *server) onDidChangeWatchedFiles(params json.RawMessage) {
 	var p struct {
 		Changes []struct {
@@ -495,6 +551,7 @@ func (s *server) onDidChangeWatchedFiles(params json.RawMessage) {
 	if err := json.Unmarshal(params, &p); err != nil {
 		return
 	}
+	const fileChanged = 2
 	s.mu.Lock()
 	rootConfig := filepath.Join(s.root, config.FileName)
 	hit := false
@@ -504,6 +561,23 @@ func (s *server) onDidChangeWatchedFiles(params json.RawMessage) {
 			continue
 		}
 		if pathKey(abs) == pathKey(rootConfig) || s.configPaths[pathKey(abs)] {
+			hit = true
+			break
+		}
+		rel := s.uriToRel(c.URI)
+		if rel == "" {
+			continue
+		}
+		if c.Type == fileChanged {
+			if s.lastIndex != nil {
+				if _, scanned := s.lastIndex.hashes[rel]; scanned {
+					hit = true
+					break
+				}
+			}
+			continue
+		}
+		if sourceExtensions[strings.ToLower(path.Ext(rel))] {
 			hit = true
 			break
 		}
@@ -528,10 +602,8 @@ func (s *server) onDidClose(params json.RawMessage) {
 		delete(s.docs, p.TextDocument.URI)
 	}
 	s.mu.Unlock()
-	s.notify("textDocument/publishDiagnostics", map[string]any{
-		"uri":         p.TextDocument.URI,
-		"diagnostics": []any{},
-	})
+	// The file keeps its graph-wide results, now read against disk.
+	s.publish(p.TextDocument.URI)
 }
 
 // --- full runs ---
@@ -579,20 +651,73 @@ func (s *server) runFull(seq int64) {
 		return // superseded while running; a newer run publishes
 	}
 	s.lastFull = out
+	s.lastIndex = newGraphIndex(out)
 	s.configPaths = map[string]bool{}
 	for _, p := range out.ConfigPaths {
 		s.configPaths[pathKey(p)] = true
 	}
-	docs := make([]*docState, 0, len(s.docs))
-	for _, d := range s.docs {
-		docs = append(docs, d)
+	// Every file with results gets them, open or not; files that had
+	// results last time and open documents are republished too, so
+	// fixed problems clear.
+	showSup := out.Config != nil && out.Config.LSP != nil && out.Config.LSP.ShowSuppressed
+	targets := map[string]bool{}
+	for rel := range s.lastIndex.kept {
+		targets[s.uriForRelLocked(rel)] = true
 	}
+	if showSup {
+		for rel := range s.lastIndex.suppressed {
+			targets[s.uriForRelLocked(rel)] = true
+		}
+	}
+	uris := map[string]bool{}
+	for uri := range s.graphURIs {
+		uris[uri] = true
+	}
+	for uri := range targets {
+		uris[uri] = true
+	}
+	for uri := range s.docs {
+		uris[uri] = true
+	}
+	s.graphURIs = targets
 	s.mu.Unlock()
 	s.clearConfigDiag()
-	for _, d := range docs {
-		s.publish(d.uri)
+	ordered := make([]string, 0, len(uris))
+	for uri := range uris {
+		ordered = append(ordered, uri)
+	}
+	sort.Strings(ordered)
+	for _, uri := range ordered {
+		s.publish(uri)
 	}
 	s.sendIRStatus()
+}
+
+// uriForRelLocked returns the URI to publish rel under: an open
+// document's own URI when one maps to rel, else a file URI. s.mu is held.
+func (s *server) uriForRelLocked(rel string) string {
+	for uri := range s.docs {
+		if s.uriToRel(uri) == rel {
+			return uri
+		}
+	}
+	return pathToURI(s.relToAbs(rel))
+}
+
+// docForLocked returns the open document for uri, matching by path so
+// the client's URI spelling and a server-built one find the same buffer.
+// s.mu is held.
+func (s *server) docForLocked(uri string) *docState {
+	if d, ok := s.docs[uri]; ok {
+		return d
+	}
+	key := pathKey(uriToPath(uri))
+	for docURI, d := range s.docs {
+		if pathKey(uriToPath(docURI)) == key {
+			return d
+		}
+	}
+	return nil
 }
 
 // sendIRStatus reports the age and freshness of the last full run
@@ -600,7 +725,7 @@ func (s *server) runFull(seq int64) {
 // last full IR.
 func (s *server) sendIRStatus() {
 	s.mu.Lock()
-	last := s.lastFull
+	last, ix := s.lastFull, s.lastIndex
 	docs := make([]*docState, 0, len(s.docs))
 	for _, d := range s.docs {
 		docs = append(docs, d)
@@ -611,7 +736,7 @@ func (s *server) sendIRStatus() {
 	}
 	fresh := true
 	for _, d := range docs {
-		if !s.bufferFresh(last, d) {
+		if !s.bufferFresh(ix, d) {
 			fresh = false
 		}
 	}
@@ -623,21 +748,19 @@ func (s *server) sendIRStatus() {
 	})
 }
 
-func (s *server) bufferFresh(out *lifecycle.FullOutput, d *docState) bool {
+func (s *server) bufferFresh(ix *graphIndex, d *docState) bool {
 	rel := s.uriToRel(d.uri)
-	if rel == "" || out == nil || out.Doc == nil {
+	if rel == "" || ix == nil {
 		return true
+	}
+	hash, inScan := ix.hashes[rel]
+	if !inScan {
+		return true // outside the scan set: nothing to be stale against
 	}
 	s.mu.Lock()
 	text := d.text
 	s.mu.Unlock()
-	hash := contentHash(text)
-	for _, f := range out.Doc.Files {
-		if f.Path == rel {
-			return f.ContentHash == hash
-		}
-	}
-	return true // outside the scan set: nothing to be stale against
+	return contentHash(text) == hash
 }
 
 // --- file-local runs ---
@@ -800,7 +923,11 @@ func severityOf(r ir.Result, suppressed bool) int {
 
 // pathToURI renders an absolute filesystem path as a file URI.
 func pathToURI(abs string) string {
-	return "file:///" + filepath.ToSlash(abs)
+	p := filepath.ToSlash(abs)
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p // C:/x → /C:/x
+	}
+	return (&url.URL{Scheme: "file", Path: p}).String()
 }
 
 // configErrorDiag maps a run-stopping tool error to a diagnostic on
@@ -990,32 +1117,49 @@ func (s *server) configDiagsFor(uri string) []lspDiagnostic {
 	return lookup(grouped)
 }
 
+// publish sends the complete diagnostic set for uri: config
+// diagnostics, file-local results of an open buffer, and the last full
+// run's graph-wide results for the file. An open file is read from its
+// buffer and a closed one from disk; either way the text is what
+// freshness and position encoding are judged against.
 func (s *server) publish(uri string) {
 	// A config diagnostic on this document rides along with
 	// every publish: publishDiagnostics replaces the whole set
 	// per URI, so an ordinary empty publish would wipe it.
 	extra := s.configDiagsFor(uri)
 	s.mu.Lock()
-	d, open := s.docs[uri]
-	last := s.lastFull
+	d := s.docForLocked(uri)
+	last, ix := s.lastFull, s.lastIndex
+	enc := s.encoding
+	var text string
+	var local, localSup []ir.Result
+	hasLocal := false
+	if d != nil {
+		text, local, localSup, hasLocal = d.text, d.local, d.localSup, d.hasLocal
+	}
 	s.mu.Unlock()
 	diags := []lspDiagnostic{}
 	diags = append(diags, extra...)
-	if !open || last == nil || last.Doc == nil {
+	send := func() {
 		s.notify("textDocument/publishDiagnostics", map[string]any{"uri": uri, "diagnostics": diags})
-		return
 	}
 	rel := s.uriToRel(uri)
-	inScan := false
-	for _, f := range last.Doc.Files {
-		if f.Path == rel {
-			inScan = true
-			break
-		}
-	}
-	if rel == "" || !inScan {
-		s.notify("textDocument/publishDiagnostics", map[string]any{"uri": uri, "diagnostics": diags})
+	if last == nil || ix == nil || rel == "" {
+		send()
 		return
+	}
+	fileHash, inScan := ix.hashes[rel]
+	if !inScan {
+		send()
+		return
+	}
+	if d == nil {
+		b, err := os.ReadFile(s.relToAbs(rel))
+		if err != nil {
+			send() // deleted since the run; the next run settles it
+			return
+		}
+		text = string(b)
 	}
 	cfg := last.Config
 	showSup := cfg != nil && cfg.LSP != nil && cfg.LSP.ShowSuppressed
@@ -1023,13 +1167,7 @@ func (s *server) publish(uri string) {
 	if cfg != nil && cfg.LSP != nil && cfg.LSP.GraphDiagnostics != "" {
 		mode = cfg.LSP.GraphDiagnostics
 	}
-	fresh := s.bufferFresh(last, d)
-
-	s.mu.Lock()
-	local, localSup, hasLocal := d.local, d.localSup, d.hasLocal
-	text := d.text
-	enc := s.encoding
-	s.mu.Unlock()
+	fresh := contentHash(text) == fileHash
 	lines := strings.Split(text, "\n")
 	if hasLocal {
 		for _, r := range local {
@@ -1041,27 +1179,21 @@ func (s *server) publish(uri string) {
 			}
 		}
 	}
-	if mode != "off" {
+	if mode != "off" && (fresh || mode == "showStale") {
 		suffix := ""
-		if !fresh && mode == "showStale" {
+		if !fresh {
 			suffix = " (stale)"
 		}
-		if fresh || mode == "showStale" {
-			for _, r := range last.Kept {
-				if file, rng := resultFileRange(last, r); file == rel {
-					diags = append(diags, toDiagnosticRange(r, false, suffix, rng, lines, enc))
-				}
-			}
-			if showSup {
-				for _, r := range last.Suppressed {
-					if file, rng := resultFileRange(last, r); file == rel {
-						diags = append(diags, toDiagnosticRange(r, true, suffix, rng, lines, enc))
-					}
-				}
+		for _, p := range ix.kept[rel] {
+			diags = append(diags, toDiagnosticRange(p.r, false, suffix, p.rng, lines, enc))
+		}
+		if showSup {
+			for _, p := range ix.suppressed[rel] {
+				diags = append(diags, toDiagnosticRange(p.r, true, suffix, p.rng, lines, enc))
 			}
 		}
 	}
-	s.notify("textDocument/publishDiagnostics", map[string]any{"uri": uri, "diagnostics": diags})
+	send()
 }
 
 // resultFileRange resolves the file a result belongs to and its

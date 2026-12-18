@@ -25,6 +25,10 @@ export type Op =
   | "contains"
   | "containsOnce";
 
+/**
+ * A predicate value may hold references into the nodeTypes tree; they
+ * lower to node type names (a group to the list of its leaf names).
+ */
 export type Predicate =
   | { operand: string; op: Op; value?: Json | { $ref: string } }
   | { allOf: Predicate[] }

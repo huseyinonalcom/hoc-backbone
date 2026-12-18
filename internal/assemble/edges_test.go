@@ -1,6 +1,7 @@
 package assemble
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/huseyinonalcom/hoc-backbone/internal/adapterclient"
@@ -13,6 +14,114 @@ func rng(sl, sc, el, ec int) ir.Range {
 	return ir.Range{
 		Start: ir.Pos{sl, sc},
 		End:   ir.Pos{el, ec},
+	}
+}
+
+// Props refs to nodes are declarations, not calls: with props decoded
+// from adapter JSON, a back-reference to the Feature and the declared
+// DbFunction yield only contains edges at the ref's own range, while a
+// ref to a named handler function is still followed into its body.
+func TestPropsRefsAreDeclaredNotObserved(t *testing.T) {
+	const (
+		definePath  = "internal/define/define.go"
+		featurePath = "internal/feature/feature.go"
+		fnPath      = "internal/fn/fn.go"
+		otherPath   = "internal/other/other.go"
+	)
+	declID := ir.DeclID
+	var props map[string]any
+	if err := json.Unmarshal([]byte(`{
+		"Feature": {"$expr": "ref", "ref": "`+declID(featurePath, "Feature")+`", "range": {"start": [6, 11], "end": [6, 26]}, "text": "feature.Feature"},
+		"DBFunctions": [{"$expr": "ref", "ref": "`+declID(fnPath, "db")+`", "range": {"start": [7, 30], "end": [7, 32]}, "text": "db"}],
+		"Handler": {"$expr": "ref", "ref": "`+declID(fnPath, "handler")+`", "range": {"start": [8, 11], "end": [8, 18]}, "text": "handler"}
+	}`), &props); err != nil {
+		t.Fatal(err)
+	}
+	tracked := func(name string, r ir.Range, p map[string]any) adapterclient.AdapterDecl {
+		return adapterclient.AdapterDecl{
+			Name: name, Primitive: "node", Range: r,
+			Tracked: &adapterclient.EntryRef{List: "trackedTypes", Index: 0},
+			Props:   p,
+		}
+	}
+	records := []adapterclient.HarvestRecord{
+		{Record: "file", Path: definePath, Declarations: []adapterclient.AdapterDecl{
+			{Name: "Define", Primitive: "function", Range: rng(3, 1, 3, 40)},
+		}},
+		{Record: "file", Path: featurePath, Declarations: []adapterclient.AdapterDecl{
+			tracked("Feature", rng(3, 1, 3, 40), map[string]any{"Title": "F"}),
+		}},
+		{Record: "file", Path: otherPath, Declarations: []adapterclient.AdapterDecl{
+			tracked("Other", rng(3, 1, 3, 40), map[string]any{"Title": "O"}),
+		}},
+		{
+			Record: "file", Path: fnPath,
+			Declarations: []adapterclient.AdapterDecl{
+				tracked("db", rng(3, 1, 3, 40), map[string]any{"Title": "D"}),
+				tracked("Fn", rng(5, 1, 9, 3), props),
+				{Name: "handler", Primitive: "function", Range: rng(11, 1, 14, 2)},
+			},
+			References: []adapterclient.AdapterReference{
+				{From: "Fn", To: declID(featurePath, "Feature"), Range: rng(6, 19, 6, 26), Via: "reference", Chain: 0, Index: 0},
+				{From: "Fn", To: declID(fnPath, "db"), Range: rng(7, 30, 7, 32), Via: "reference", Chain: 1, Index: 0},
+				{From: "Fn", To: declID(fnPath, "handler"), Range: rng(8, 11, 8, 18), Via: "reference", Chain: 2, Index: 0},
+				{From: "handler", To: declID(fnPath, "db"), Range: rng(12, 9, 12, 11), Via: "call", Chain: 3, Index: 0},
+				{From: "handler", To: declID(otherPath, "Other"), Range: rng(13, 15, 13, 20), Via: "reference", Chain: 4, Index: 0},
+			},
+		},
+	}
+	scanRes := &scan.Result{Files: []scan.ScannedFile{
+		{Path: definePath, Language: "go"},
+		{Path: featurePath, Language: "go"},
+		{Path: fnPath, Language: "go"},
+		{Path: otherPath, Language: "go"},
+	}}
+	res, err := Build(Input{
+		Config:       &config.Config{NodeTypes: map[string]config.NodeTypeLeaf{"Node": {Type: "Node"}}},
+		Scan:         scanRes,
+		Records:      records,
+		TrackedTypes: []string{"Node"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fnID := declID(fnPath, "Fn")
+	edges := map[string]ir.Edge{}
+	for _, e := range res.IR.Edges {
+		edges[e.Kind+" "+e.From+"->"+e.To] = e
+	}
+	want := map[string]ir.Range{
+		"contains " + fnID + "->" + declID(featurePath, "Feature"): rng(6, 11, 6, 26),
+		"contains " + fnID + "->" + declID(fnPath, "db"):           rng(7, 30, 7, 32),
+		"contains " + fnID + "->" + declID(fnPath, "handler"):      rng(8, 11, 8, 18),
+	}
+	for key, r := range want {
+		e, ok := edges[key]
+		if !ok {
+			t.Errorf("missing edge %s", key)
+			continue
+		}
+		if len(e.Locations) != 1 || e.Locations[0].Range != r || e.Locations[0].Via != "declared" {
+			t.Errorf("%s locations = %+v, want one declared location at %v", key, e.Locations, r)
+		}
+	}
+	if _, ok := edges["call "+fnID+"->"+declID(featurePath, "Feature")]; ok {
+		t.Error("a props reference to the Feature must not be a call")
+	}
+	for _, to := range []string{declID(fnPath, "db"), declID(otherPath, "Other")} {
+		e, ok := edges["call "+fnID+"->"+to]
+		if !ok {
+			t.Errorf("missing call %s -> %s through the handler", fnID, to)
+			continue
+		}
+		for _, loc := range e.Locations {
+			if len(loc.Through) != 1 || loc.Through[0].Declaration != declID(fnPath, "handler") {
+				t.Errorf("call -> %s location %+v, want one hop through handler", to, loc)
+			}
+		}
+	}
+	if len(res.IR.Edges) != 5 {
+		t.Errorf("edges = %d, want 5: %+v", len(res.IR.Edges), res.IR.Edges)
 	}
 }
 

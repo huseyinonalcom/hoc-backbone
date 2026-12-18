@@ -39,8 +39,9 @@ func (c *predContext) resolvePath(path string) (any, bool, error) {
 		return nil, false, nil
 	}
 	// Aggregate list roots (§13.5.1 caller, §13.5.3 rule.subjects): the
-	// stored value is the list of node views; count/nodeType aggregate,
-	// any other first segment fans out over the elements.
+	// stored value is the list of node views; count/ids/nodeType
+	// aggregate, any other segments fan out over the elements like a
+	// plain segment on any array does.
 	if root == "rule" {
 		m, isMap := v.(map[string]any)
 		if !isMap || len(segs) == 0 {
@@ -70,12 +71,12 @@ func (c *predContext) resolvePath(path string) (any, bool, error) {
 }
 
 func walkSegs(v any, segs []any) (any, bool, error) {
-	for _, seg := range segs {
+	for i, seg := range segs {
 		switch s := seg.(type) {
 		case string:
-			// §13.5: a plain segment on a non-object (including an
-			// array) does not resolve. List fan-out exists only at
-			// the aggregate roots (caller, rule.subjects).
+			if arr, isArr := v.([]any); isArr {
+				return fanOut(arr, segs[i:])
+			}
 			m, isMap := v.(map[string]any)
 			if !isMap {
 				return nil, false, nil
@@ -151,6 +152,13 @@ func resolveAggList(list []any, segs []any) (any, bool, error) {
 		}
 		return common, true, nil
 	}
+	return fanOut(list, segs)
+}
+
+// fanOut resolves segs on every element of list. Elements on which
+// the path does not resolve are omitted, array results are flattened
+// one level, and a path that resolves on no element is not present.
+func fanOut(list []any, segs []any) (any, bool, error) {
 	var out []any
 	for _, el := range list {
 		v, present, _ := walkSegs(el, segs)
@@ -254,7 +262,9 @@ var knownOps = map[string]bool{
 // Exactly one form is present in a valid predicate: allOf, anyOf,
 // not, or a leaf comparison. An empty allOf/anyOf is present (and
 // evaluates true/false respectively, §13.5 via evalPredicate).
-func validatePredicate(p *config.Predicate, allowedRoots map[string]bool) error {
+// Literal values compared with a node type path must be names of
+// known node types; anything else could never match.
+func validatePredicate(p *config.Predicate, allowedRoots, knownTypes map[string]bool) error {
 	if p == nil {
 		return nil
 	}
@@ -276,7 +286,7 @@ func validatePredicate(p *config.Predicate, allowedRoots map[string]bool) error 
 	}
 	if p.AllOf != nil {
 		for i := range p.AllOf {
-			if err := validatePredicate(&p.AllOf[i], allowedRoots); err != nil {
+			if err := validatePredicate(&p.AllOf[i], allowedRoots, knownTypes); err != nil {
 				return err
 			}
 		}
@@ -284,16 +294,16 @@ func validatePredicate(p *config.Predicate, allowedRoots map[string]bool) error 
 	}
 	if p.AnyOf != nil {
 		for i := range p.AnyOf {
-			if err := validatePredicate(&p.AnyOf[i], allowedRoots); err != nil {
+			if err := validatePredicate(&p.AnyOf[i], allowedRoots, knownTypes); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
 	if p.Not != nil {
-		return validatePredicate(p.Not, allowedRoots)
+		return validatePredicate(p.Not, allowedRoots, knownTypes)
 	}
-	root, _, err := parsePredPath(p.Operand)
+	root, segs, err := parsePredPath(p.Operand)
 	if err != nil {
 		return err
 	}
@@ -340,6 +350,77 @@ func validatePredicate(p *config.Predicate, allowedRoots map[string]bool) error 
 						return fmt.Errorf("root %q is not available in this context", rroot)
 					}
 				}
+			}
+		}
+	}
+	if isNodeTypePath(root, segs) {
+		return validateNodeTypeValue(p, knownTypes)
+	}
+	return nil
+}
+
+// isNodeTypePath reports whether a path reads node types: the type of
+// a single node view, the shared type of the callers, or the types of
+// a rule's subjects.
+func isNodeTypePath(root string, segs []any) bool {
+	is := func(want ...string) bool {
+		if len(segs) != len(want) {
+			return false
+		}
+		for i, w := range want {
+			if s, ok := segs[i].(string); !ok || s != w {
+				return false
+			}
+		}
+		return true
+	}
+	switch root {
+	case "node", "callee", "target":
+		return is("type")
+	case "caller":
+		return is("type") || is("nodeType")
+	case "rule":
+		return is("subjects", "type")
+	}
+	return false
+}
+
+// validateNodeTypeValue checks the literal value of a comparison on a
+// node type path. $ref values and value-less operators are not checked.
+func validateNodeTypeValue(p *config.Predicate, knownTypes map[string]bool) error {
+	if len(p.Value) == 0 {
+		return nil
+	}
+	var v any
+	if err := json.Unmarshal(p.Value, &v); err != nil {
+		return nil
+	}
+	if m, isMap := v.(map[string]any); isMap && len(m) == 1 {
+		if _, isRef := m["$ref"]; isRef {
+			return nil
+		}
+	}
+	checkName := func(x any) error {
+		s, isStr := x.(string)
+		if !isStr {
+			return fmt.Errorf("%s is compared with %s; node types are compared by name (a nodeTypes leaf or its key)", p.Operand, canonicalJSON(x))
+		}
+		if !knownTypes[s] {
+			return fmt.Errorf("%s is compared with unknown node type %q", p.Operand, s)
+		}
+		return nil
+	}
+	switch p.Op {
+	case "equals", "notEquals", "contains", "containsOnce":
+		return checkName(v)
+	case "in", "notIn":
+		arr, isArr := v.([]any)
+		if !isArr {
+			return fmt.Errorf("%s %s needs an array of node type names", p.Operand, p.Op)
+		}
+		for _, el := range arr {
+			if err := checkName(el); err != nil {
+				return err
 			}
 		}
 	}

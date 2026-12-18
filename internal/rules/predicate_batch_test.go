@@ -38,7 +38,7 @@ func TestPredicateForms13_5(t *testing.T) {
 		{Operand: "node.type", Op: "exists"},
 	}
 	for _, p := range valid {
-		if err := validatePredicate(p, roots); err != nil {
+		if err := validatePredicate(p, roots, nil); err != nil {
 			t.Errorf("validatePredicate(%+v): %v", p, err)
 		}
 	}
@@ -48,7 +48,7 @@ func TestPredicateForms13_5(t *testing.T) {
 		{},
 	}
 	for _, p := range invalid {
-		if err := validatePredicate(p, roots); err == nil {
+		if err := validatePredicate(p, roots, nil); err == nil {
 			t.Errorf("validatePredicate(%+v) = nil, want error", p)
 		}
 	}
@@ -83,18 +83,78 @@ func TestContainsAbsentRef13_5(t *testing.T) {
 	}
 }
 
-// §13.5: no array projection — a path may not cross an array.
-func TestNoArrayProjection13_5(t *testing.T) {
+// A plain segment on an array reads it from every element: elements
+// lacking it are omitted, array results flatten one level, and a path
+// that resolves on no element is absent. Indices still index.
+func TestArrayFanOut(t *testing.T) {
 	ctx := ctxWithNode(map[string]any{
 		"props": map[string]any{
-			"items": []any{map[string]any{"ref": "a"}},
+			"items": []any{
+				map[string]any{"ref": "a", "tags": []any{"x", "y"}},
+				map[string]any{"other": true},
+				map[string]any{"ref": "b", "tags": []any{"z"}},
+			},
+			"empty": []any{},
 		},
 	})
-	if _, ok, err := ctx.resolvePath("node.props.items.ref"); err != nil || ok {
-		t.Errorf("node.props.items.ref = ok=%v err=%v, want absent", ok, err)
+	cases := []struct {
+		path string
+		want any
+	}{
+		{"node.props.items.ref", []any{"a", "b"}},
+		{"node.props.items.tags", []any{"x", "y", "z"}},
+		{"node.props.items[2].ref", "b"},
+		{"node.props.items", nil},
 	}
-	if _, ok, err := ctx.resolvePath("node.props.items"); err != nil || !ok {
-		t.Errorf("node.props.items = ok=%v err=%v, want present", ok, err)
+	for _, c := range cases {
+		got, ok, err := ctx.resolvePath(c.path)
+		if err != nil || !ok {
+			t.Errorf("%s: ok=%v err=%v, want present", c.path, ok, err)
+			continue
+		}
+		if c.want != nil && !deepEqual(got, c.want) {
+			t.Errorf("%s = %s, want %s", c.path, canonicalJSON(got), canonicalJSON(c.want))
+		}
+	}
+	for _, path := range []string{"node.props.items.missing", "node.props.empty.ref"} {
+		if _, ok, err := ctx.resolvePath(path); err != nil || ok {
+			t.Errorf("%s: ok=%v err=%v, want absent", path, ok, err)
+		}
+	}
+	declared := &config.Predicate{Operand: "node.props.items.ref", Op: "contains", Value: config.JSON(`"b"`)}
+	if !evalPredicate(declared, ctx) {
+		t.Error("node.props.items.ref contains b must be true")
+	}
+}
+
+// Comparisons on node type paths must name known node types.
+func TestNodeTypeValues(t *testing.T) {
+	roots := map[string]bool{"node": true, "caller": true, "callee": true, "rule": true}
+	known := map[string]bool{"Functionality": true, "DbFunction": true}
+	valid := []*config.Predicate{
+		{Operand: "callee.type", Op: "equals", Value: config.JSON(`"Functionality"`)},
+		{Operand: "caller.nodeType", Op: "notEquals", Value: config.JSON(`"DbFunction"`)},
+		{Operand: "node.type", Op: "in", Value: config.JSON(`["Functionality","DbFunction"]`)},
+		{Operand: "rule.subjects.type", Op: "contains", Value: config.JSON(`"DbFunction"`)},
+		{Operand: "callee.type", Op: "equals", Value: config.JSON(`{"$ref":"caller.type"}`)},
+		{Operand: "node.type", Op: "matches", Value: config.JSON(`{"regex":"^Db"}`)},
+		{Operand: "node.props.type", Op: "equals", Value: config.JSON(`"anything"`)},
+	}
+	for _, p := range valid {
+		if err := validatePredicate(p, roots, known); err != nil {
+			t.Errorf("%s %s %s: %v", p.Operand, p.Op, p.Value, err)
+		}
+	}
+	invalid := []*config.Predicate{
+		{Operand: "callee.type", Op: "equals", Value: config.JSON(`"EntryPoint"`)},
+		{Operand: "caller.type", Op: "equals", Value: config.JSON(`{"type":"Functionality"}`)},
+		{Operand: "node.type", Op: "in", Value: config.JSON(`["Functionality","DBFunction"]`)},
+		{Operand: "node.type", Op: "in", Value: config.JSON(`"Functionality"`)},
+	}
+	for _, p := range invalid {
+		if err := validatePredicate(p, roots, known); err == nil {
+			t.Errorf("%s %s %s: want error", p.Operand, p.Op, p.Value)
+		}
 	}
 }
 

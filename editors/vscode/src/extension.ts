@@ -317,11 +317,13 @@ function startLanguageServer(serverBin: string): void {
       { scheme: "file", language: "javascriptreact" },
       { scheme: "file", language: "dart" },
     ],
-    // §22.3 config-module trigger: edits to the root config file
-    // (outside an editor buffer) arrive as didChangeWatchedFiles.
+    // Changes made outside editor buffers (another tool, a checkout)
+    // arrive as didChangeWatchedFiles; the server reruns when they
+    // touch the config or the scanned sources.
     synchronize: {
       fileEvents: [
         vscode.workspace.createFileSystemWatcher("**/backbone.config.mts"),
+        vscode.workspace.createFileSystemWatcher("**/*.{go,ts,tsx,mts,cts,dart}"),
       ],
     },
     outputChannelName: "Backbone",

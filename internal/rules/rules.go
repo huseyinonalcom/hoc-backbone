@@ -319,7 +319,7 @@ func (e *evaluator) evalNodeCondition(r *config.Rule, subjects []*ir.Node) ([]ir
 		if form != formNone {
 			roots = edgeCtxRoots
 		}
-		if err := validatePredicate(cond.Where, roots); err != nil {
+		if err := validatePredicate(cond.Where, roots, e.known); err != nil {
 			return nil, ruleErr(r.ID, "invalid where predicate: %v", err)
 		}
 	}
@@ -678,7 +678,7 @@ func (e *evaluator) evalEdgeRule(r *config.Rule) ([]ir.Result, error) {
 	if err := e.requireWhereOnly(r); err != nil {
 		return nil, err
 	}
-	if err := validatePredicate(r.Condition.Where, onEdgeRoots); err != nil {
+	if err := validatePredicate(r.Condition.Where, onEdgeRoots, e.known); err != nil {
 		return nil, ruleErr(r.ID, "invalid where predicate: %v", err)
 	}
 	if err := validatePlaceholders(r.Result.Message, map[string]bool{
@@ -726,7 +726,7 @@ func (e *evaluator) evalFileRule(r *config.Rule) ([]ir.Result, error) {
 	if err := e.requireWhereOnly(r); err != nil {
 		return nil, err
 	}
-	if err := validatePredicate(r.Condition.Where, map[string]bool{"file": true, "repo": true}); err != nil {
+	if err := validatePredicate(r.Condition.Where, map[string]bool{"file": true, "repo": true}, e.known); err != nil {
 		return nil, ruleErr(r.ID, "invalid where predicate: %v", err)
 	}
 	if err := validatePlaceholders(r.Result.Message, map[string]bool{
@@ -761,7 +761,7 @@ func (e *evaluator) evalDeclRule(r *config.Rule) ([]ir.Result, error) {
 		return nil, err
 	}
 	roots := map[string]bool{"declaration": true, "node": true, "file": true, "repo": true}
-	if err := validatePredicate(r.Condition.Where, roots); err != nil {
+	if err := validatePredicate(r.Condition.Where, roots, e.known); err != nil {
 		return nil, ruleErr(r.ID, "invalid where predicate: %v", err)
 	}
 	if err := validatePlaceholders(r.Result.Message, map[string]bool{
@@ -822,7 +822,7 @@ func (e *evaluator) evalImportRule(r *config.Rule) ([]ir.Result, error) {
 		return nil, err
 	}
 	roots := map[string]bool{"import": true, "file": true, "repo": true}
-	if err := validatePredicate(r.Condition.Where, roots); err != nil {
+	if err := validatePredicate(r.Condition.Where, roots, e.known); err != nil {
 		return nil, ruleErr(r.ID, "invalid where predicate: %v", err)
 	}
 	if err := validatePlaceholders(r.Result.Message, map[string]bool{
@@ -861,7 +861,7 @@ func (e *evaluator) evalPackageRule(r *config.Rule) ([]ir.Result, error) {
 	if err := e.requireWhereOnly(r); err != nil {
 		return nil, err
 	}
-	if err := validatePredicate(r.Condition.Where, map[string]bool{"package": true, "repo": true}); err != nil {
+	if err := validatePredicate(r.Condition.Where, map[string]bool{"package": true, "repo": true}, e.known); err != nil {
 		return nil, ruleErr(r.ID, "invalid where predicate: %v", err)
 	}
 	if err := validatePlaceholders(r.Result.Message, map[string]bool{
@@ -895,7 +895,7 @@ func (e *evaluator) evalRepoRule(r *config.Rule) ([]ir.Result, error) {
 	if err := e.requireWhereOnly(r); err != nil {
 		return nil, err
 	}
-	if err := validatePredicate(r.Condition.Where, map[string]bool{"repo": true}); err != nil {
+	if err := validatePredicate(r.Condition.Where, map[string]bool{"repo": true}, e.known); err != nil {
 		return nil, ruleErr(r.ID, "invalid where predicate: %v", err)
 	}
 	if err := validatePlaceholders(r.Result.Message, map[string]bool{
@@ -929,7 +929,7 @@ func (e *evaluator) evalIgnoreEntryRule(r *config.Rule) ([]ir.Result, error) {
 		return nil, err
 	}
 	roots := map[string]bool{"ignoreEntry": true, "repo": true}
-	if err := validatePredicate(r.Condition.Where, roots); err != nil {
+	if err := validatePredicate(r.Condition.Where, roots, e.known); err != nil {
 		return nil, ruleErr(r.ID, "invalid where predicate: %v", err)
 	}
 	if err := validatePlaceholders(r.Result.Message, map[string]bool{

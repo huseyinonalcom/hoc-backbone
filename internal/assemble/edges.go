@@ -84,31 +84,47 @@ func (a *assembler) walkDeclaredProps(owner *nodeWork, v any, segs []any) {
 }
 
 // declaredValueRanges collects the ranges of $expr ref/node values in a
-// props tree: occurrences there are consumed by declared edges (§10.4).
-func declaredValueRanges(nw *nodeWork, v any, segs []any) []ir.Range {
-		var out []ir.Range
-		switch c := v.(type) {
-		case map[string]any:
-			if kind, isExpr := c["$expr"].(string); isExpr {
-				if kind == "ref" || kind == "node" {
-					if rng := exprRange(c); rng != nil {
-						out = append(out, *rng)
-					}
-					if rng := rangeAtSegsOf(nw, segs); rng != nil {
-						out = append(out, *rng)
-					}
+// props tree whose target is a node: the declared contains edge already
+// records that relation, so occurrences there are not observed calls
+// (§10.4). A ref to a declaration that is not a node (a named handler
+// function) stays observable, so calls made through it are followed.
+func (a *assembler) declaredValueRanges(nw *nodeWork, v any, segs []any) []ir.Range {
+	var out []ir.Range
+	switch c := v.(type) {
+	case map[string]any:
+		if kind, isExpr := c["$expr"].(string); isExpr {
+			if (kind == "ref" || kind == "node") && a.refIsNode(c) {
+				if rng := exprRange(c); rng != nil {
+					out = append(out, *rng)
 				}
-				return out
+				if rng := rangeAtSegsOf(nw, segs); rng != nil {
+					out = append(out, *rng)
+				}
 			}
-			for k, val := range c {
-				out = append(out, declaredValueRanges(nw, val, appendSegCopy(segs, k))...)
-			}
-		case []any:
-			for i, el := range c {
-				out = append(out, declaredValueRanges(nw, el, appendSegCopy(segs, i))...)
-			}
+			return out
 		}
-		return out
+		for k, val := range c {
+			out = append(out, a.declaredValueRanges(nw, val, appendSegCopy(segs, k))...)
+		}
+	case []any:
+		for i, el := range c {
+			out = append(out, a.declaredValueRanges(nw, el, appendSegCopy(segs, i))...)
+		}
+	}
+	return out
+}
+
+// refIsNode reports whether a ref/node $expr targets a node.
+func (a *assembler) refIsNode(expr map[string]any) bool {
+	ref, _ := expr["ref"].(string)
+	if ref == "" {
+		return false
+	}
+	if nid, ok := a.declNodeID[ref]; ok && nid != "" {
+		ref = nid
+	}
+	_, isNode := a.nodeByID[ref]
+	return isNode
 }
 // --- observed edges (§10.4) ---
 
@@ -186,7 +202,7 @@ func (a *assembler) buildObservedEdges() {
 			if nw.node.Props == nil {
 				continue
 			}
-			if ranges := declaredValueRanges(nw, nw.node.Props, []any{}); len(ranges) > 0 {
+			if ranges := a.declaredValueRanges(nw, nw.node.Props, []any{}); len(ranges) > 0 {
 				consumed[nw.node.BackboneID] = ranges
 			}
 		}
