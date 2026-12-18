@@ -123,6 +123,21 @@ runs:
           --workspace "$GITHUB_WORKSPACE" \
           --out "$RUNNER_TEMP/backbone-bin"
 
+    - name: Download workspace Go modules
+      if: steps.detect.outputs.need-go == 'true'
+      shell: bash
+      env:
+        # The Go adapter loads packages with GOPROXY=off, so a fresh
+        # runner's module cache must be filled before the run.
+        GOTOOLCHAIN: auto
+      run: |
+        find "$GITHUB_WORKSPACE" -maxdepth 3 -name node_modules -prune -o -name .git -prune -o -name go.mod -print |
+          while read -r mod; do
+            dir=$(dirname "$mod")
+            echo "go mod download in ${dir#"$GITHUB_WORKSPACE"/}"
+            (cd "$dir" && go mod download)
+          done
+
     - name: Run backbone
       shell: bash
       env:
