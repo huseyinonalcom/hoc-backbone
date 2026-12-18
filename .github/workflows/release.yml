@@ -183,7 +183,7 @@ jobs:
           node-version: "26"
       # Publishes each prebuilt VSIX to the Marketplace. Skipped
       # until the VSCE_PAT secret (a Marketplace PAT with Manage
-      # scope for the hoc-backbone publisher) is configured.
+      # scope for the huseyinonalcom publisher) is configured.
       - name: Publish VSIXes to the Marketplace
         if: env.VSCE_PAT != ''
         shell: bash

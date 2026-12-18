@@ -3,7 +3,7 @@
   "displayName": "Backbone",
   "description": "Structural analysis for Go, TypeScript, and Dart repositories, powered by the Backbone language server.",
   "version": "0.0.1",
-  "publisher": "hoc-backbone",
+  "publisher": "huseyinonalcom",
   "license": "SEE LICENSE IN LICENSE",
   "repository": {
     "type": "git",

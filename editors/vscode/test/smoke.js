@@ -13,8 +13,8 @@ async function run() {
     name: "backbone-fixture",
   });
 
-  const ext = vscode.extensions.getExtension("hoc-backbone.backbone");
-  assert.ok(ext, "extension hoc-backbone.backbone not found");
+  const ext = vscode.extensions.getExtension("huseyinonalcom.backbone");
+  assert.ok(ext, "extension huseyinonalcom.backbone not found");
 
   const docPath = path.join(fixture, "src", "a.go");
   const doc = await vscode.workspace.openTextDocument(docPath);
