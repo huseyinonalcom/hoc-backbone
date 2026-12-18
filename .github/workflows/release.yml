@@ -158,6 +158,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      VSCE_PAT: ${{ secrets.VSCE_PAT }}
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -175,3 +177,20 @@ jobs:
           prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
           files: release-assets/*
+      - uses: actions/setup-node@v7
+        if: env.VSCE_PAT != ''
+        with:
+          node-version: "26"
+      # Publishes each prebuilt VSIX to the Marketplace. Skipped
+      # until the VSCE_PAT secret (a Marketplace PAT with Manage
+      # scope for the hoc-backbone publisher) is configured.
+      - name: Publish VSIXes to the Marketplace
+        if: env.VSCE_PAT != ''
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          for t in win32-x64 linux-x64 darwin-x64 darwin-arm64; do
+            npx --yes @vscode/vsce publish \
+              --packagePath "release-assets/backbone-$version-$t.vsix" \
+              -p "$VSCE_PAT"
+          done
