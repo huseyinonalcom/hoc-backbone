@@ -46,11 +46,22 @@ runs:
       env:
         INPUT_GO_VERSION: ${{ inputs.go-version }}
       run: |
-        if [ -n "$INPUT_GO_VERSION" ]; then
-          echo "go-version=$INPUT_GO_VERSION" >> "$GITHUB_OUTPUT"
-        else
-          echo "go-version=$(awk '/^go /{print $2; exit}' "$GITHUB_ACTION_PATH/go.mod")" >> "$GITHUB_OUTPUT"
+        # One toolchain serves both builds: the kernel/adapters from
+        # this repo and the consumer workspace the Go adapter loads.
+        # Pick the higher of the two go.mod versions (setup-go sets
+        # GOTOOLCHAIN=local, so a consumer requiring a newer Go would
+        # otherwise fail every harvest); explicit input wins.
+        GO_VERSION=$(awk '/^go /{print $2; exit}' "$GITHUB_ACTION_PATH/go.mod")
+        if [ -f "$GITHUB_WORKSPACE/go.mod" ]; then
+          WS_GO=$(awk '/^go /{print $2; exit}' "$GITHUB_WORKSPACE/go.mod")
+          if [ -n "$WS_GO" ]; then
+            GO_VERSION=$(printf "%s\n%s\n" "$GO_VERSION" "$WS_GO" | sort -V | tail -n 1)
+          fi
         fi
+        if [ -n "$INPUT_GO_VERSION" ]; then
+          GO_VERSION=$INPUT_GO_VERSION
+        fi
+        echo "go-version=$GO_VERSION" >> "$GITHUB_OUTPUT"
 
     - name: Detect adapters and toolchains
       id: detect
@@ -103,6 +114,9 @@ runs:
       shell: bash
       env:
         INPUT_ADAPTERS: ${{ inputs.adapters }}
+        # setup-go pins GOTOOLCHAIN=local; auto lets nested modules
+        # (consumer workspace, adapter modules) switch toolchains.
+        GOTOOLCHAIN: auto
       run: |
         node "$GITHUB_ACTION_PATH/scripts/build-for-ci.mjs" \
           --adapters "$INPUT_ADAPTERS" \
@@ -113,6 +127,7 @@ runs:
       shell: bash
       env:
         INPUT_ARGS: ${{ inputs.args }}
+        GOTOOLCHAIN: auto
       run: |
         BIN="$RUNNER_TEMP/backbone-bin/backbone"
         [ -f "$BIN.exe" ] && BIN="$BIN.exe"
