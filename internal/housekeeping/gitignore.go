@@ -3,7 +3,7 @@ package housekeeping
 import (
 	"strings"
 
-	"github.com/hoc/backbone/internal/diagnostics"
+	"github.com/huseyinonalcom/hoc-backbone/internal/diagnostics"
 )
 
 const (

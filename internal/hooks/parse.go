@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/hoc/backbone/internal/stub"
+	"github.com/huseyinonalcom/hoc-backbone/internal/stub"
 )
 
 // Kind classifies one stdout line (§19.4).

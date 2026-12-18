@@ -32,9 +32,6 @@ var Table = []Entry{
 	{ID: "backbone/dart/<code>", Class: ClassBrokenCode, Severity: "warning", Ignorable: true, Section: "§15.3"},
 	{ID: "backbone/harvest/unreadable", Class: ClassBrokenCode, Severity: "warning", Ignorable: true, Section: "§6.7"},
 	{ID: "backbone/harvest/dependency-missing", Class: ClassBrokenCode, Severity: "warning", Ignorable: true, Section: "§6.7"},
-	{ID: "backbone/node/invalid-id", Class: ClassBrokenCode, Severity: "warning", Ignorable: true, Section: "§8.6"},
-	{ID: "backbone/node/duplicate-id", Class: ClassBrokenCode, Severity: "warning", Ignorable: true, Section: "§8.6"},
-	{ID: "backbone/node/unresolved-owner", Class: ClassBrokenCode, Severity: "warning", Ignorable: true, Section: "§8.3"},
 	{ID: "backbone/kernel-fault", Class: ClassKernelFault, Severity: "error", Ignorable: false, Section: "§15.4"},
 	{ID: "backbone/adapter/crash", Class: "kernel", Section: "§15.4"},
 	{ID: "backbone/kernel/invariant", Class: "kernel", Section: "§15.4"},
@@ -57,7 +54,6 @@ var Table = []Entry{
 	{ID: "backbone/config/node-type-overlap", Class: ClassDiagnostic, Severity: "warning", Ignorable: true, Section: "§8.1"},
 	{ID: "backbone/config/stale-reference", Class: ClassDiagnostic, Severity: "warning", Ignorable: true, Section: "§5.3"},
 	{ID: "backbone/config/directory-symlink", Class: ClassDiagnostic, Severity: "warning", Ignorable: true, Section: "§6.1"},
-	{ID: "backbone/config/constructor-unmatched", Class: ClassDiagnostic, Severity: "warning", Ignorable: true, Section: "§6.7"},
 	{ID: "backbone/config/invalid", Class: "tool", Section: "§4"},
 	{ID: "backbone/config/unknown-key", Class: "tool", Section: "§4.1"},
 	{ID: "backbone/config/not-static", Class: "tool", Section: "§4.2"},
@@ -65,9 +61,6 @@ var Table = []Entry{
 	{ID: "backbone/config/import-cycle", Class: "tool", Section: "§4.3"},
 	{ID: "backbone/config/import-not-found", Class: "tool", Section: "§4.3"},
 	{ID: "backbone/config/parser-missing", Class: "tool", Section: "§6.4"},
-	{ID: "backbone/config/preset-cycle", Class: "tool", Section: "§5.2"},
-	{ID: "backbone/config/preset-name-conflict", Class: "tool", Section: "§5.2"},
-	{ID: "backbone/config/preset-conflict", Class: "tool", Section: "§5.4"},
 	{ID: "backbone/config/duplicate-id", Class: "tool", Section: "§5.4"},
 	{ID: "backbone/config/unknown-reference", Class: "tool", Section: "§5.3"},
 	{ID: "backbone/config/rule-invalid", Class: "tool", Section: "§13"},
@@ -78,21 +71,18 @@ var Table = []Entry{
 	{ID: "backbone/config/directories-duplicate", Class: "tool", Section: "§13.7"},
 	{ID: "backbone/config/directories-case-conflict", Class: "tool", Section: "§13.7"},
 	{ID: "backbone/config/directories-invalid", Class: "tool", Section: "§6.2"},
+	{ID: "backbone/config/ignore-invalid", Class: "tool", Section: "§14.1"},
 	{ID: "backbone/ignore/forbidden", Class: "tool", Section: "§14.3"},
 	{ID: "backbone/gitignore/markers-invalid", Class: "tool", Section: "§3.3"},
-	{ID: "backbone/codegen/path-conflict", Class: "tool", Section: "§20"},
-	{ID: "backbone/codegen/path-invalid", Class: "tool", Section: "§20"},
-	{ID: "backbone/codegen/overwrites-source", Class: "tool", Section: "§20"},
-	{ID: "backbone/codegen/unchecked-required", Class: "tool", Section: "§20"},
-	{ID: "backbone/codegen/conflict", Class: "tool", Section: "§20"},
-	{ID: "backbone/codegen/command-failed", Class: "tool", Section: "§20"},
-	{ID: "backbone/codegen/unsupported", Class: "tool", Section: "§20"},
 	{ID: "backbone/tool/io", Class: "tool", Section: "§15.2"},
 	{ID: "backbone/tool/usage", Class: "tool", Section: "§15.2"},
 	{ID: "backbone/tool/crash", Class: "tool", Section: "§15.2"},
 }
 
 // ToolError is a run-stopping error (§15.2). It is not a result.
+// More carries additional independent errors found in the same
+// pass (for example every invalid directories entry), reported
+// together with this one instead of stopping at the first.
 type ToolError struct {
 	ID      string
 	Message string
@@ -100,16 +90,32 @@ type ToolError struct {
 	Line    int
 	Col     int
 	Detail  string
+	More    []*ToolError
 }
 
 func (e *ToolError) Error() string { return e.Message }
 
-// Format is the stderr line: optional path:line:col prefix, then
-// "backbone: error <id>: <message>".
+// All returns this error followed by its More siblings.
+func (e *ToolError) All() []*ToolError {
+	if e == nil {
+		return nil
+	}
+	out := make([]*ToolError, 0, len(e.More)+1)
+	out = append(out, e)
+	out = append(out, e.More...)
+	return out
+}
+
+// Format is the stderr line(s): optional path:line:col prefix, then
+// "backbone: error <id>: <message>". Each entry in More formats on
+// its own following line.
 func (e *ToolError) Format() string {
 	msg := "backbone: error " + e.ID + ": " + e.Message
 	if e.File != "" && e.Line > 0 {
-		return e.File + ":" + itoa(e.Line) + ":" + itoa(e.Col) + " " + msg
+		msg = e.File + ":" + itoa(e.Line) + ":" + itoa(e.Col) + " " + msg
+	}
+	for _, m := range e.More {
+		msg += "\n" + m.Format()
 	}
 	return msg
 }
@@ -128,9 +134,31 @@ func itoa(n int) string {
 	return string(b[i:])
 }
 
+// IsKnownResultID reports whether id can name a result (§14.3): a §25
+// row that is not a tool error, or a parametric broken-code pattern
+// (§15.3). Tool-error ids never become results, so an ignore entry
+// naming one references a stale id.
+func IsKnownResultID(id string) bool {
+	for _, e := range Table {
+		if e.Class == "tool" {
+			continue
+		}
+		if e.ID == id {
+			return true
+		}
+		if strings.HasSuffix(e.ID, "<N>") && strings.HasPrefix(id, strings.TrimSuffix(e.ID, "<N>")) {
+			return true
+		}
+		if strings.HasSuffix(e.ID, "<code>") && strings.HasPrefix(id, strings.TrimSuffix(e.ID, "<code>")) {
+			return true
+		}
+	}
+	return strings.HasPrefix(id, "backbone/ts/ts") || strings.HasPrefix(id, "backbone/dart/")
+}
+
 // IsToolError reports whether id is a §25 tool-error id.
-// backbone/hook/timeout is not included: in overrides and --severity it means
-// the diagnostic form (§5.5).
+// backbone/hook/timeout is not included: in --severity it means
+// the diagnostic form (§5.4).
 func IsToolError(id string) bool {
 	for _, e := range Table {
 		if e.Class == "tool" && e.ID == id {
@@ -140,8 +168,8 @@ func IsToolError(id string) bool {
 	return false
 }
 
-// RestrictedSeverityID reports ids that overrides.rules and --severity must
-// not set (§5.5): kernel-fault, broken-code ids, and tool-error ids.
+// RestrictedSeverityID reports ids that --severity must not set
+// (§5.4 step 3): kernel-fault, broken-code ids, and tool-error ids.
 func RestrictedSeverityID(id string) bool {
 	if id == "backbone/kernel-fault" || IsToolError(id) {
 		return true
@@ -151,8 +179,7 @@ func RestrictedSeverityID(id string) bool {
 	}
 	switch id {
 	case "backbone/go/syntax", "backbone/go/type", "backbone/go/load",
-		"backbone/harvest/unreadable", "backbone/harvest/dependency-missing",
-		"backbone/node/invalid-id", "backbone/node/duplicate-id", "backbone/node/unresolved-owner":
+		"backbone/harvest/unreadable", "backbone/harvest/dependency-missing":
 		return true
 	default:
 		return false

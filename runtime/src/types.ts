@@ -17,6 +17,12 @@ export interface AclLink {
   acl: unknown;
 }
 
+/**
+ * An input transformer run in Validating (RT1/RT3): receives the
+ * previous output, returns the next. Throwing fails validation.
+ */
+export type Validator = (input: unknown) => unknown | Promise<unknown>;
+
 /** A node value. Nodes are passed by value; the runtime does not resolve them by id (RT1). */
 export interface NodeValue {
   id: string;
@@ -24,7 +30,7 @@ export interface NodeValue {
   visibility?: Visibility;
   acl?: unknown;
   aclChain?: AclLink[];
-  validators?: unknown[];
+  validators?: Validator[];
   inputSchema?: Schema;
   outputSchema?: Schema;
   handler?: Handler;
@@ -67,13 +73,24 @@ export type ErrorCode =
   | "call_depth_exceeded"
   | "call_cycle";
 
-export interface BackboneError {
-  code: ErrorCode | `host:${string}`;
-  nodeId?: string;
-  atState?: StateName;
-  stack?: string[];
+/** An opaque host error (RT4): how host failures appear as causes. */
+export interface HostError {
+  code: `host:${string}`;
   detail?: string;
-  cause?: BackboneError | { code: `host:${string}`; detail?: string };
+}
+
+/**
+ * A terminal error payload (RT4). Every runtime failure carries the
+ * node that failed, the state it failed in, and the call stack
+ * (root first, this node last); forbidden shapes are unrepresentable.
+ */
+export interface BackboneError {
+  code: ErrorCode;
+  nodeId: string;
+  atState: StateName;
+  stack: string[];
+  detail?: string;
+  cause?: BackboneError | HostError;
 }
 
 export type StateName = "Enter" | "Validating" | "Running" | "Finishing" | "Completed" | "Denied" | "Failed";

@@ -1,0 +1,4 @@
+{"path":"lib","record":"package"}
+{"members":["lib/main.dart"],"reads":[{"path":"lib/main.dart","sha256":"sha256:f810a696940f64bfa584338acb5c6dd7526abe1b7f6119f5bacc8460e09e8f52"}],"record":"unit"}
+{"contentHash":"sha256:f810a696940f64bfa584338acb5c6dd7526abe1b7f6119f5bacc8460e09e8f52","declarations":[{"exported":true,"name":"greet","primitive":"function","range":{"end":[3,2],"start":[1,1]}},{"exported":true,"name":"Greeter","primitive":"class","range":{"end":[9,2],"start":[5,1]}},{"exported":true,"name":"main","primitive":"function","range":{"end":[13,2],"start":[11,1]}}],"generated":false,"imports":[],"path":"lib/main.dart","record":"file","references":[{"chain":4,"from":"main","fromNested":null,"index":0,"range":{"end":[12,16],"start":[12,9]},"to":"decl:lib/main.dart#Greeter","via":"call"}],"unsupported":[]}
+{"files":1,"record":"end"}

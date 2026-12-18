@@ -3,17 +3,17 @@
 // internal/canon (§11.2).
 package ir
 
-// IRVersion is the only major this starter writes (§11.3).
+import "github.com/huseyinonalcom/hoc-backbone/protocol"
+
+// IRVersion is the only major this kernel writes (§11.3).
 const IRVersion = "1.0"
 
 // Pos is a 1-based [line, column] counted in Unicode code points (§1).
-type Pos [2]int
+// Canonical definition lives in the shared protocol module.
+type Pos = protocol.Pos
 
 // Range is a half-open position range (§1).
-type Range struct {
-	Start Pos `json:"start"`
-	End   Pos `json:"end"`
-}
+type Range = protocol.Range
 
 // IR is the canonical description of a scan set (§11.3).
 type IR struct {
@@ -24,7 +24,6 @@ type IR struct {
 	Edges      []Edge      `json:"edges"`
 	Imports    []Import    `json:"imports"`
 	Packages   []Package   `json:"packages,omitempty"`
-	Outputs    []Output    `json:"outputs,omitempty"`
 	Tags       Tags        `json:"tags,omitempty"`
 	Derived    RepoDerived `json:"derived"`
 	Errors     []DocError  `json:"errors,omitempty"`
@@ -70,7 +69,6 @@ type FileEntry struct {
 	ContentHash  string        `json:"contentHash"`
 	Declarations []Declaration `json:"declarations,omitempty"`
 	Generated    bool          `json:"generated,omitempty"`
-	Generator    string        `json:"generator,omitempty"`
 	Skipped      string        `json:"skipped,omitempty"`
 	Unsupported  []Unsupported `json:"unsupported,omitempty"`
 	Errors       []ErrorEntry  `json:"errors,omitempty"`
@@ -79,10 +77,7 @@ type FileEntry struct {
 }
 
 // Unsupported is an adapter-defined unsupported construct (§6.7).
-type Unsupported struct {
-	Kind  string `json:"kind"`
-	Range *Range `json:"range,omitempty"`
-}
+type Unsupported = protocol.Unsupported
 
 // ErrorEntry is a file-level broken-code or kernel-fault entry (§11.11).
 type ErrorEntry struct {
@@ -103,71 +98,55 @@ type DocError struct {
 	Detail string `json:"detail,omitempty"`
 }
 
-// Declaration is one declaration (§11.5). Declarations carry no derived facts.
+// Declaration is one declaration (§11.5).
 type Declaration struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Primitive string `json:"primitive"`
-	Exported  bool   `json:"exported"`
-	Range     Range  `json:"range"`
-	Member    bool   `json:"member,omitempty"`
-	Container string `json:"container,omitempty"`
-	Component bool   `json:"component,omitempty"`
-	NodeID    string `json:"nodeId,omitempty"`
-	Tags      Tags   `json:"tags,omitempty"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Primitive  string `json:"primitive"`
+	Exported   bool   `json:"exported"`
+	Range      Range  `json:"range"`
+	Member     bool   `json:"member,omitempty"`
+	Container  string `json:"container,omitempty"`
+	Component  bool   `json:"component,omitempty"`
+	BackboneID string `json:"backboneId,omitempty"`
+	Tags       Tags   `json:"tags,omitempty"`
 }
 
-// Node is a tracked node (§11.6).
+// Node is a tracked node (§11.6). BackboneID is the kernel-generated
+// structural id (§8.5); there is no authored id, owner, or group.
 type Node struct {
-	ID          string      `json:"id"`
-	Type        string      `json:"type"`
-	File        string      `json:"file"`
-	Range       Range       `json:"range"`
-	Declaration string      `json:"declaration,omitempty"`
-	Props       any         `json:"props,omitempty"`
-	Group       string      `json:"group,omitempty"`
-	Owner       string      `json:"owner,omitempty"`
-	Parents     []string    `json:"parents,omitempty"`
-	Tags        Tags        `json:"tags,omitempty"`
-	Derived     NodeDerived `json:"derived"`
+	BackboneID string      `json:"backbone-id"`
+	Type       string      `json:"type"`
+	File       string      `json:"file"`
+	Range      Range       `json:"range"`
+	Props      any         `json:"props,omitempty"`
+	Tags       Tags        `json:"tags,omitempty"`
+	Derived    NodeDerived `json:"derived"`
 }
 
-// NodeDerived is the node fact set (§12). Applicable facts are always present,
-// including false and 0 (§11.2).
+// NodeDerived is the node fact set (§12). Applicable facts are always
+// present, including false and 0 (§11.2).
 type NodeDerived struct {
-	Callers            Callers `json:"callers"`
-	Callees            Count   `json:"callees"`
-	IsLeaf             bool    `json:"isLeaf"`
-	CallDepth          int     `json:"callDepth"`
-	InCycle            bool    `json:"inCycle"`
-	CycleID            string  `json:"cycleId,omitempty"`
-	ReachableFromEntry bool    `json:"reachableFromEntry"`
-	DepthFromEntry     *int    `json:"depthFromEntry,omitempty"`
-	Owners             Count   `json:"owners"`
-	Owned              Owned   `json:"owned"`
-	GroupKnown         *bool   `json:"groupKnown,omitempty"`
-	OwnerEffect        string  `json:"ownerEffect,omitempty"`
+	Callers   Callers `json:"callers"`
+	Callees   LinkIDs `json:"callees"`
+	CallDepth int     `json:"callDepth"`
+	InCycle   bool    `json:"inCycle"`
+	CycleID   string  `json:"cycleId,omitempty"`
 }
 
-// Callers is callers.count / ids / sameGroupCount (§12).
+// Callers is callers.count / ids (§12).
 type Callers struct {
-	Count          int      `json:"count"`
-	IDs            []string `json:"ids"`
-	SameGroupCount *int     `json:"sameGroupCount,omitempty"`
+	Count int      `json:"count"`
+	IDs   []string `json:"ids"`
 }
 
-// Count is a {count} object.
-type Count struct {
-	Count int `json:"count"`
+// LinkIDs is callees.count / ids (§12).
+type LinkIDs struct {
+	Count int      `json:"count"`
+	IDs   []string `json:"ids"`
 }
 
-// Owned is owned.count / byType (§12).
-type Owned struct {
-	Count  int            `json:"count"`
-	ByType map[string]int `json:"byType,omitempty"`
-}
-
-// Edge is a directed relation (§11.7), including v3.9 helper collapse (§10.4).
+// Edge is a directed relation (§11.7): kind call or contains (§10.1).
 type Edge struct {
 	From      string      `json:"from"`
 	To        string      `json:"to"`
@@ -193,26 +172,17 @@ type Hop struct {
 	Range       Range  `json:"range"`
 }
 
-// EdgeDerived holds edge facts (§12). Indirect is present when every location
-// has through: the edge was reached only through helpers (§10.5).
+// EdgeDerived holds edge facts (§12). Indirect is present on edges
+// with a through location and true exactly when every location has
+// one: the edge was reached only through helpers (§10.5).
 type EdgeDerived struct {
-	Unresolved             bool  `json:"unresolved"`
-	Indirect               *bool `json:"indirect,omitempty"`
-	EffectAllowedImmediate *bool `json:"effectAllowedImmediate,omitempty"`
-	EffectAllowedChain     *bool `json:"effectAllowedChain,omitempty"`
+	Unresolved bool  `json:"unresolved"`
+	Indirect   *bool `json:"indirect,omitempty"`
 }
 
 // Import is one import or re-export (§11.8).
-type Import struct {
-	File       string `json:"file"`
-	Range      Range  `json:"range"`
-	Specifier  string `json:"specifier"`
-	Resolved   string `json:"resolved,omitempty"`
-	External   string `json:"external,omitempty"`
-	Unresolved bool   `json:"unresolved,omitempty"`
-	TypeOnly   bool   `json:"typeOnly,omitempty"`
-	Reexport   bool   `json:"reexport,omitempty"`
-}
+// Import is one file-record import (§6.5); canonical definition in protocol.
+type Import = protocol.Import
 
 // Package is one package directory (§11.9).
 type Package struct {
@@ -238,22 +208,10 @@ type FileDerived struct {
 	KernelFault  bool           `json:"kernelFault"`
 }
 
-// Output is one planned or orphan codegen output (§11.10).
-type Output struct {
-	Generator string        `json:"generator"`
-	Path      string        `json:"path"`
-	Derived   OutputDerived `json:"derived"`
-}
-
-// OutputDerived is output.derived.status (§20.5).
-type OutputDerived struct {
-	Status string `json:"status"`
-}
-
-// RepoDerived is the repo-level fact set (§12). An empty IR holds zero counts (§11.3).
+// RepoDerived is the repo-level fact set (§12). An empty IR holds zero
+// counts (§11.3).
 type RepoDerived struct {
-	BrokenCodeCount   int   `json:"brokenCodeCount"`
-	HarvestErrorCount int   `json:"harvestErrorCount"`
-	KernelFaultCount  int   `json:"kernelFaultCount"`
-	CodegenConverged  *bool `json:"codegenConverged,omitempty"`
+	BrokenCodeCount   int `json:"brokenCodeCount"`
+	HarvestErrorCount int `json:"harvestErrorCount"`
+	KernelFaultCount  int `json:"kernelFaultCount"`
 }

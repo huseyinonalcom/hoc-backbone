@@ -1,6 +1,6 @@
 {
   "name": "backbone-runtime",
-  "version": "0.0.0-starter",
+  "version": "0.0.1",
   "private": true,
   "description": "HOC Backbone runtime skeleton (spec-v3-runtime, Part IV). TypeScript first.",
   "type": "module",
@@ -13,6 +13,6 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "npm run build && node --test dist/test/effect.test.js dist/test/harness.test.js"
+    "test": "npm run build && node --test dist/test/effect.test.js dist/test/harness.test.js dist/test/machine.test.js"
   }
 }

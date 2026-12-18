@@ -1,0 +1,17 @@
+.vscode/**
+.gotmp/**
+src/**
+test/**
+scripts/**
+.gitignore
+tsconfig.json
+**/*.map
+**/*.ts
+!sources/**/*.ts
+!bin/**/node_modules/@typescript/*/lib/**
+!sources/**/node_modules/@typescript/*/lib/**
+**/.gocache/**
+node_modules/@types/**
+node_modules/typescript/**
+node_modules/@vscode/**
+*.vsix

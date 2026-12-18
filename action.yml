@@ -1,0 +1,150 @@
+# Backbone composite action: builds the kernel, bridge, and only the
+# language adapters the consumer workspace needs (from this repo at the
+# pinned ref), then runs backbone. No release download and no paid
+# GitHub features: standard runners plus public setup-*/setup-dart
+# actions are enough, for Go, TypeScript, Dart, and future languages
+# (add the bridge route, a builder case in scripts/build-for-ci.mjs,
+# and a detection marker there).
+#
+# Usage:
+#   - uses: actions/checkout@v7
+#   - uses: huseyinonalcom/hoc-backbone@v0.0.1-DEV
+#     with:
+#       adapters: auto   # go.mod -> go, tsconfig.json/package.json -> ts,
+#                        # pubspec.yaml -> dart; or an explicit "go,ts" list
+name: Backbone
+description: "Build backbone with the workspace's language adapters and run it (default: check)."
+
+inputs:
+  adapters:
+    description: "auto, or a comma/space separated subset of: go, ts, dart"
+    required: false
+    default: "auto"
+  args:
+    description: "backbone command and flags (the workspace root is appended as --root)"
+    required: false
+    default: "check"
+  go-version:
+    description: "Go version to build with; empty reads this repo's go.mod"
+    required: false
+    default: ""
+  node-version:
+    description: "Node.js version for the TypeScript adapter toolchain"
+    required: false
+    default: "26"
+  dart-sdk:
+    description: "Dart SDK channel/version for the Dart adapter toolchain"
+    required: false
+    default: "stable"
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve Go version
+      id: versions
+      shell: bash
+      env:
+        INPUT_GO_VERSION: ${{ inputs.go-version }}
+      run: |
+        # One toolchain serves both builds: the kernel/adapters from
+        # this repo and the consumer workspace the Go adapter loads.
+        # Pick the higher of the two go.mod versions (setup-go sets
+        # GOTOOLCHAIN=local, so a consumer requiring a newer Go would
+        # otherwise fail every harvest); explicit input wins.
+        GO_VERSION=$(awk '/^go /{print $2; exit}' "$GITHUB_ACTION_PATH/go.mod")
+        if [ -f "$GITHUB_WORKSPACE/go.mod" ]; then
+          WS_GO=$(awk '/^go /{print $2; exit}' "$GITHUB_WORKSPACE/go.mod")
+          if [ -n "$WS_GO" ]; then
+            GO_VERSION=$(printf "%s\n%s\n" "$GO_VERSION" "$WS_GO" | sort -V | tail -n 1)
+          fi
+        fi
+        if [ -n "$INPUT_GO_VERSION" ]; then
+          GO_VERSION=$INPUT_GO_VERSION
+        fi
+        echo "go-version=$GO_VERSION" >> "$GITHUB_OUTPUT"
+
+    - name: Detect adapters and toolchains
+      id: detect
+      shell: bash
+      env:
+        INPUT_ADAPTERS: ${{ inputs.adapters }}
+      run: |
+        need_go=false; need_node=false; need_dart=false
+        mark() {
+          case "$1" in
+            go) need_go=true ;;
+            ts) need_node=true ;;
+            dart) need_dart=true ;;
+          esac
+        }
+        if [ "$INPUT_ADAPTERS" = "auto" ] || [ -z "$INPUT_ADAPTERS" ]; then
+          W="$GITHUB_WORKSPACE"
+          find "$W" -maxdepth 3 -name node_modules -prune -o -name .git -prune -o -name go.mod -print | grep -q . && mark go
+          find "$W" -maxdepth 3 -name node_modules -prune -o -name .git -prune -o \( -name tsconfig.json -o -name package.json \) -print | grep -q . && mark ts
+          find "$W" -maxdepth 3 -name node_modules -prune -o -name .git -prune -o -name pubspec.yaml -print | grep -q . && mark dart
+        else
+          for tok in $(echo "$INPUT_ADAPTERS" | tr ',' ' '); do mark "$tok"; done
+        fi
+        {
+          echo "need-go=$need_go"
+          echo "need-node=$need_node"
+          echo "need-dart=$need_dart"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Set up Go
+      if: steps.detect.outputs.need-go == 'true'
+      uses: actions/setup-go@v7
+      with:
+        go-version: ${{ steps.versions.outputs.go-version }}
+        cache: false
+
+    - name: Set up Node.js
+      if: steps.detect.outputs.need-node == 'true'
+      uses: actions/setup-node@v7
+      with:
+        node-version: ${{ inputs.node-version }}
+
+    - name: Set up Dart
+      if: steps.detect.outputs.need-dart == 'true'
+      uses: dart-lang/setup-dart@v1
+      with:
+        sdk: ${{ inputs.dart-sdk }}
+
+    - name: Build backbone and adapters
+      shell: bash
+      env:
+        INPUT_ADAPTERS: ${{ inputs.adapters }}
+        # setup-go pins GOTOOLCHAIN=local; auto lets nested modules
+        # (consumer workspace, adapter modules) switch toolchains.
+        GOTOOLCHAIN: auto
+      run: |
+        node "$GITHUB_ACTION_PATH/scripts/build-for-ci.mjs" \
+          --adapters "$INPUT_ADAPTERS" \
+          --workspace "$GITHUB_WORKSPACE" \
+          --out "$RUNNER_TEMP/backbone-bin"
+
+    - name: Download workspace Go modules
+      if: steps.detect.outputs.need-go == 'true'
+      shell: bash
+      env:
+        # The Go adapter loads packages with GOPROXY=off, so a fresh
+        # runner's module cache must be filled before the run.
+        GOTOOLCHAIN: auto
+      run: |
+        find "$GITHUB_WORKSPACE" -maxdepth 3 -name node_modules -prune -o -name .git -prune -o -name go.mod -print |
+          while read -r mod; do
+            dir=$(dirname "$mod")
+            echo "go mod download in ${dir#"$GITHUB_WORKSPACE"/}"
+            (cd "$dir" && go mod download)
+          done
+
+    - name: Run backbone
+      shell: bash
+      env:
+        INPUT_ARGS: ${{ inputs.args }}
+        GOTOOLCHAIN: auto
+      run: |
+        BIN="$RUNNER_TEMP/backbone-bin/backbone"
+        [ -f "$BIN.exe" ] && BIN="$BIN.exe"
+        # shellcheck disable=SC2086 -- args is intentionally word-split
+        "$BIN" $INPUT_ARGS --root "$GITHUB_WORKSPACE"

@@ -1,0 +1,12 @@
+name: backbone_adapter_dart
+description: Dart language adapter for HOC Backbone (protocol v2, §9.5 catalog).
+publish_to: none
+version: 0.0.1
+environment:
+  sdk: ">=3.7.0 <4.0.0"
+dependencies:
+  analyzer: ^14.7.0
+  crypto: ^3.0.3
+  path: ^1.9.0
+executables:
+  backbone-adapter-dart: backbone_adapter_dart

@@ -1,5 +1,5 @@
 {
   "id": "helper-collapse",
-  "spec": "§10.4 §10.5",
-  "note": "The v3.9 helper-collapse example. h1 and h2 call each other. Expected edges are a→b (direct plus indirect through) and c→b (indirect only). Cold, and warm after editing helpers.ts so h1 calls b directly, and after deleting helpers.ts, must match. Goldens are not recorded."
+  "spec": "§10.5",
+  "note": "Files verbatim from §10.5. Cold goldens pin the collapsed edges (A->B direct+indirect merged, C->B indirect). Warm areas replay the §24 edits (H1 calls B directly; helpers deleted) and compare against cold runs of the same final trees."
 }

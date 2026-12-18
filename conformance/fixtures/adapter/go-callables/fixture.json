@@ -1,0 +1,5 @@
+{
+  "id": "go-callables",
+  "spec": "§7.2 R4, §10.3, §10.4",
+  "note": "Go harvest of closures, higher-order/go/defer callbacks, factory-returned functions, function types, members, methods, tear-offs and interface calls. Closures are not declarations; occurrences inside them belong to the enclosing declaration."
+}

@@ -1,0 +1,190 @@
+{
+  "$defs": {
+    "CallersCount": {
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "count"
+      ],
+      "type": "object"
+    },
+    "Graph": {
+      "additionalProperties": false,
+      "properties": {
+        "edges": {
+          "items": {
+            "$ref": "#/$defs/GraphEdge"
+          },
+          "type": "array"
+        },
+        "errors": {
+          "items": {
+            "$ref": "#/$defs/GraphError"
+          },
+          "type": "array"
+        },
+        "irVersion": {
+          "const": "1.0"
+        },
+        "meta": {
+          "$ref": "#/$defs/GraphMeta"
+        },
+        "vertices": {
+          "items": {
+            "$ref": "#/$defs/Vertex"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "irVersion",
+        "vertices",
+        "edges",
+        "meta"
+      ],
+      "type": "object"
+    },
+    "GraphEdge": {
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "sources": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "kind",
+        "sources"
+      ],
+      "type": "object"
+    },
+    "GraphError": {
+      "additionalProperties": false,
+      "properties": {
+        "class": {
+          "enum": [
+            "code",
+            "kernel"
+          ],
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "class",
+        "id"
+      ],
+      "type": "object"
+    },
+    "GraphMeta": {
+      "additionalProperties": false,
+      "properties": {
+        "kernel": {
+          "$ref": "#/$defs/Kernel"
+        },
+        "runId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kernel",
+        "runId"
+      ],
+      "type": "object"
+    },
+    "Kernel": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "const": "backbone"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ],
+      "type": "object"
+    },
+    "Vertex": {
+      "additionalProperties": false,
+      "properties": {
+        "class": {
+          "enum": [
+            "code",
+            "kernel"
+          ],
+          "type": "string"
+        },
+        "derived": {
+          "$ref": "#/$defs/VertexDerived"
+        },
+        "file": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "label",
+        "file"
+      ],
+      "type": "object"
+    },
+    "VertexDerived": {
+      "additionalProperties": false,
+      "properties": {
+        "callers": {
+          "$ref": "#/$defs/CallersCount"
+        },
+        "inCycle": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "callers",
+        "inCycle"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://hoc.dev/backbone/graph.schema.json",
+  "$ref": {
+    "$ref": "#/$defs/Graph"
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "BackboneGraph"
+}

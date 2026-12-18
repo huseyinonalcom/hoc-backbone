@@ -43,13 +43,12 @@ type Result struct {
 	Message          string   `json:"message"`
 	Detail           string   `json:"detail,omitempty"`
 	Source           string   `json:"source,omitempty"`
-	NodeID           string   `json:"nodeId,omitempty"`
+	BackboneID       string   `json:"backbone-id,omitempty"`
 	Declaration      string   `json:"declaration,omitempty"`
 	File             string   `json:"file,omitempty"`
 	Range            *Range   `json:"range,omitempty"`
 	Edge             *EdgeRef `json:"edge,omitempty"`
 	Target           *Target  `json:"target,omitempty"`
-	Command          string   `json:"command,omitempty"`
 	Data             any      `json:"data,omitempty"`
 	IgnoreIDs        []string `json:"ignoreIds,omitempty"`
 	OriginalSeverity string   `json:"originalSeverity,omitempty"`

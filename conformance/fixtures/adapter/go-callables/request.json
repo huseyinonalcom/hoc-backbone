@@ -1,0 +1,10 @@
+{
+  "protocol": 2,
+  "op": "harvest",
+  "language": "go",
+  "repoRoot": "__REPO_ROOT__",
+  "scope": ["internal/app/app.go"],
+  "emit": ["internal/app/app.go"],
+  "settings": { "trackedTypes": [] },
+  "buildContext": {}
+}

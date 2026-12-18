@@ -1,3 +1,5 @@
 {
-  "note": "Pending. LSP over stdio (\u00a722.3): startup housekeeping, debounced full runs, file-local results."
+  "id": "lsp-startup",
+  "spec": "§22.3",
+  "note": "Scripted LSP stdio session over a Go fixture: initialize (utf-16 default), initialized, didOpen; the startup/full run publishes the no-thing diagnostic; shutdown+exit. expected.ndjson is the canonical message sequence with volatile irStatus fields (runId, ageMs, finishedAt) zeroed, temp-root URIs normalized to __ROOT_URI__, and transient empty-diagnostics publishes filtered (timing-dependent). Placeholders __ROOT_URI__, __DOC_URI__, __DOC_TEXT_JSON__ are substituted per run."
 }

@@ -1,0 +1,5 @@
+{
+  "id": "callable-crossfile-ts",
+  "spec": "§6.6, §23, §24",
+  "note": "File A calls restricted from a tracked Functionality whose return type is defined in File B. The warm overlay changes only File B's return type, so A stops being a Functionality node. Warm artifacts must equal a cold run of the same final tree."
+}

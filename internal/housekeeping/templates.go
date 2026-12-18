@@ -9,7 +9,7 @@ const NoteMD = "# Backbone: nothing is scanned yet\n" +
 	"\n" +
 	"Backbone scans only what backbone.config.mts declares. Add at least one\n" +
 	"entry to \"directories\" and declare the node types to track in \"nodeTypes\"\n" +
-	"(constructor-based or language primitives such as\n" +
+	"(a tracked type or a language primitive such as\n" +
 	"\"languagePrimitives.ts.function.exported\").\n"
 
 // Skip reports whether housekeeping is skipped (§3.5).

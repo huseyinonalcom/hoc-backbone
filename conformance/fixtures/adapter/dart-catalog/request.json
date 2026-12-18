@@ -1,0 +1,10 @@
+{
+  "protocol": 2,
+  "op": "harvest",
+  "language": "dart",
+  "repoRoot": "__REPO_ROOT__",
+  "scope": ["lib/main.dart"],
+  "emit": ["lib/main.dart"],
+  "settings": { "trackedTypes": [] },
+  "buildContext": {}
+}

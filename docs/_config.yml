@@ -1,0 +1,16 @@
+title: HOC Backbone
+description: Structural analysis for Go, TypeScript, and Dart repositories.
+theme: minima
+lang: en
+markdown: kramdown
+highlighter: rouge
+permalink: pretty
+plugins:
+  - jekyll-relative-links
+  - jekyll-optional-front-matter
+  - jekyll-titles-from-headings
+defaults:
+  - scope:
+      path: ""
+    values:
+      layout: page

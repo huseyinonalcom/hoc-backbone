@@ -1,6 +1,6 @@
 package ir
 
-import "github.com/hoc/backbone/internal/version"
+import "github.com/huseyinonalcom/hoc-backbone/internal/version"
 
 // EmptyIR is the IR written for an empty configuration (§2.3, §11.3):
 // empty arrays and zero repo counts.
