@@ -1,7 +1,11 @@
 # Tag-triggered release: builds everything from source on free
 # standard runners and attaches it to a GitHub Release.
 #
-#   git tag v0.0.1-DEV && git push origin v0.0.1-DEV
+#   git tag v0.0.1 && git push origin v0.0.1
+#
+# Only stable version tags (v* without "-") trigger this workflow;
+# pre-release/RC tags like v0.0.1-DEV or v0.0.1-rc1 are free
+# bookmarks for consumers without publishing a GitHub Release.
 #
 # Assets:
 #   backbone-<version>-<platform>.tar.gz   kernel + bridge + all adapters
@@ -14,12 +18,13 @@
 #                                          (win32-x64, linux-x64,
 #                                           darwin-x64, darwin-arm64)
 #   backbone-<version>-checksums.txt       SHA-256 of every asset
-# Tags containing "-" (e.g. v0.0.1-DEV) publish as prereleases.
 name: Release
 
 on:
   push:
-    tags: ["v*"]
+    tags:
+      - "v*"
+      - "!v*-*"
 
 permissions:
   contents: read
