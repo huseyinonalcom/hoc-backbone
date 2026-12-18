@@ -5,8 +5,11 @@
 #
 # Assets:
 #   backbone-<version>-<platform>.tar.gz   kernel + bridge + all adapters
-#                                          (windows-x64, linux-x64,
-#                                           macos-x64, macos-arm64)
+#                                          (windows-x64, linux-x64 only:
+#                                           Dart cannot cross-compile to
+#                                           macOS, and macOS runner jobs
+#                                           were unreliable; macOS users
+#                                           get the darwin VSIX below)
 #   backbone-<version>-<target>.vsix       VS Code extension per target
 #                                          (win32-x64, linux-x64,
 #                                           darwin-x64, darwin-arm64)
@@ -56,14 +59,11 @@ jobs:
           - platform: windows-x64
             runner: windows-latest
             build: "windows-x64"
-          # macOS runners are required: Dart cannot cross-compile to
-          # macOS from Linux/Windows. macos-14 is the stable arm64
-          # label; the x64 tree is cross-built there (Go
-          # cross-compiles, TS fetches its platform package, Dart
-          # cross-compiles within macOS with --target-arch).
-          - platform: macos-arm64
-            runner: macos-14
-            build: "macos-arm64 macos-x64"
+          # No macOS tarballs: Dart cannot cross-compile to macOS from
+          # Linux/Windows (only Linux targets are supported), and
+          # macOS runner jobs proved unreliable. macOS users install
+          # via the darwin VSIXes, whose extension builds the Dart
+          # adapter on the client's Mac.
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7

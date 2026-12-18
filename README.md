@@ -57,7 +57,7 @@ Consumer repositories run backbone in CI through the composite action in this re
     # args: check    # backbone command; the workspace root is appended as --root
 ```
 
-Releases are cut from tags: push `v<VERSION>` (or `v<VERSION>-<suffix>` for a prerelease such as `v0.0.1-DEV`) and `.github/workflows/release.yml` verifies the tag against `VERSION`, then builds from source and publishes a GitHub Release with per-platform archives (`backbone-<version>-<platform>.tar.gz`, each a self-contained kernel + bridge + all adapters tree for windows-x64, linux-x64, macos-x64, macos-arm64), per-target VSIX files, and a SHA-256 checksums file. The tracked `binaries/<platform>/` kernel and bridge copies and `editors/vscode/backbone.vsix` are refreshed from the same source before tagging so repo-local installs stay current.
+Releases are cut from tags: push `v<VERSION>` (or `v<VERSION>-<suffix>` for a prerelease such as `v0.0.1-DEV`) and `.github/workflows/release.yml` verifies the tag against `VERSION`, then builds from source and publishes a GitHub Release with per-platform archives (`backbone-<version>-<platform>.tar.gz`, each a self-contained kernel + bridge + all adapters tree for windows-x64 and linux-x64; there are no macOS tarballs because Dart cannot cross-compile to macOS — macOS users install the darwin VSIX, whose extension builds the Dart adapter on the client's Mac), per-target VSIX files, and a SHA-256 checksums file. The tracked `binaries/<platform>/` kernel and bridge copies and `editors/vscode/backbone.vsix` are refreshed from the same source before tagging so repo-local installs stay current.
 
 ## Commands
 
