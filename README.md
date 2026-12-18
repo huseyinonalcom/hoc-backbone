@@ -45,6 +45,20 @@ make analyze-dart   # dart pub get + dart analyze when the SDK is installed
 node scripts/check-versions.mjs
 ```
 
+## GitHub Actions and releases
+
+Consumer repositories run backbone in CI through the composite action in this repo's root (`action.yml`). It installs only the toolchains the workspace needs, builds the kernel, bridge, and requested adapters from this repo at the pinned ref (`scripts/build-for-ci.mjs`), and runs `backbone` — no release download, no paid GitHub features:
+
+```yaml
+- uses: actions/checkout@v7
+- uses: huseyinonalcom/hoc-backbone@v0.0.1-DEV
+  with:
+    adapters: auto # go.mod -> go, tsconfig.json/package.json -> ts, pubspec.yaml -> dart; or an explicit list such as "go"
+    # args: check    # backbone command; the workspace root is appended as --root
+```
+
+Releases are cut from tags: push `v<VERSION>` (or `v<VERSION>-<suffix>` for a prerelease such as `v0.0.1-DEV`) and `.github/workflows/release.yml` verifies the tag against `VERSION`, then builds from source and publishes a GitHub Release with per-platform archives (`backbone-<version>-<platform>.tar.gz`, each a self-contained kernel + bridge + all adapters tree for windows-x64, linux-x64, macos-x64, macos-arm64), per-target VSIX files, and a SHA-256 checksums file. The tracked `binaries/<platform>/` kernel and bridge copies and `editors/vscode/backbone.vsix` are refreshed from the same source before tagging so repo-local installs stay current.
+
 ## Commands
 
 ```bash

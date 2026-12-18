@@ -27,6 +27,7 @@
 
 const { execFileSync } = require("child_process");
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 
 const ALL = [
@@ -51,6 +52,14 @@ function targets() {
     const [platform, arch] = named.split("-");
     return [[platform, arch]];
   }
+  // vsce runs this script as vscode:prepublish with no arguments;
+  // BACKBONE_VSIX_TARGET lets per-target packaging stage that target
+  // instead of the host (release.yml sets it per VSIX).
+  const envTarget = process.env.BACKBONE_VSIX_TARGET;
+  if (envTarget) {
+    const [platform, arch] = envTarget.split("-");
+    return [[platform, arch]];
+  }
   return [[process.platform, process.arch]];
 }
 
@@ -69,6 +78,46 @@ function firstExisting(candidates) {
     }
   }
   return undefined;
+}
+
+// Stages the typescript native platform package for one target beside
+// the shim in tsDst. A local root install carries only the host
+// platform package, so cross targets fetch the pinned version with
+// `npm pack` (the same fallback scripts/build-binaries.mjs uses);
+// that is what lets any host build every target. Returns false when
+// neither source works.
+function stagePlatformPkg(pkgName, repoRoot, tsDst) {
+  const dest = path.join(tsDst, "node_modules", "@typescript", pkgName);
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  const local = path.join(repoRoot, "node_modules", "@typescript", pkgName);
+  if (fs.existsSync(local)) {
+    fs.cpSync(local, dest, { recursive: true });
+    return true;
+  }
+  const tsVersion = JSON.parse(
+    fs.readFileSync(path.join(repoRoot, "adapters", "ts", "package.json"), "utf8"),
+  ).dependencies.typescript;
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "backbone-ts-pkg-"));
+  try {
+    execFileSync("npm", ["pack", `@typescript/${pkgName}@${tsVersion}`, "--pack-destination", tmp], {
+      cwd: tmp,
+      stdio: "inherit",
+      shell: process.platform === "win32",
+    });
+    const tgz = fs.readdirSync(tmp).find((f) => f.endsWith(".tgz"));
+    if (!tgz) {
+      return false;
+    }
+    const out = path.join(tmp, "pkg");
+    fs.mkdirSync(out, { recursive: true });
+    execFileSync("tar", ["-xzf", path.join(tmp, tgz), "-C", out], { stdio: "inherit" });
+    fs.cpSync(path.join(out, "package"), dest, { recursive: true });
+    return true;
+  } catch {
+    return false;
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 }
 
 // Stages the adapter sources the extension builds on the client.
@@ -117,13 +166,8 @@ function stageSources(platform, arch, repoRoot, extRoot) {
   // The typescript shim resolves its native platform package at
   // harvest time; stage this target's package beside the shim.
   const platformPkgName = `typescript-${platform}-${arch}`;
-  const platformPkgSrc = path.join(repoRoot, "node_modules", "@typescript", platformPkgName);
-  if (fs.existsSync(platformPkgSrc)) {
-    fs.cpSync(platformPkgSrc, path.join(tsDst, "node_modules", "@typescript", platformPkgName), {
-      recursive: true,
-    });
-  } else {
-    console.warn(`warning: ${platformPkgSrc} missing; TS adapter on the client needs @typescript/${platformPkgName} (run npm install at the repo root; make build-extension does)`);
+  if (!stagePlatformPkg(platformPkgName, repoRoot, tsDst)) {
+    console.warn(`warning: TS adapter on the client needs @typescript/${platformPkgName}; could not stage it (run npm install at the repo root, or check npm/network for the npm pack fallback)`);
   }
 
   // Dart adapter sources (pub get + compile happen on the client).

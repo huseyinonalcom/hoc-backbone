@@ -1,0 +1,170 @@
+# Tag-triggered release: builds everything from source on free
+# standard runners and attaches it to a GitHub Release.
+#
+#   git tag v0.0.1-DEV && git push origin v0.0.1-DEV
+#
+# Assets:
+#   backbone-<version>-<platform>.tar.gz   kernel + bridge + all adapters
+#                                          (windows-x64, linux-x64,
+#                                           macos-x64, macos-arm64)
+#   backbone-<version>-<target>.vsix       VS Code extension per target
+#                                          (win32-x64, linux-x64,
+#                                           darwin-x64, darwin-arm64)
+#   backbone-<version>-checksums.txt       SHA-256 of every asset
+# Tags containing "-" (e.g. v0.0.1-DEV) publish as prereleases.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify tag and versions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+      - name: Tag matches VERSION
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          base="${tag%%-*}"
+          version="$(cat VERSION)"
+          if [ "$base" != "$version" ]; then
+            echo "tag $GITHUB_REF_NAME (base $base) does not match VERSION ($version)" >&2
+            exit 1
+          fi
+      - run: node scripts/check-versions.mjs
+
+  binaries:
+    name: binaries (${{ matrix.platform }})
+    needs: verify
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x64
+            runner: ubuntu-latest
+            build: "linux-x64"
+          - platform: windows-x64
+            runner: windows-latest
+            build: "windows-x64"
+          # macos-latest is arm64; the x64 tree is cross-built there
+          # (Go cross-compiles, TS fetches its platform package,
+          # Dart cross-compiles with --target-arch).
+          - platform: macos-arm64
+            runner: macos-latest
+            build: "macos-arm64 macos-x64"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          cache: npm
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+      - name: Install and build the TS adapter
+        shell: bash
+        run: |
+          npm ci
+          npm run build
+      - name: Build release trees
+        shell: bash
+        run: node scripts/build-binaries.mjs ${{ matrix.build }}
+      - name: Package platform archives
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          mkdir -p release-assets
+          for p in ${{ matrix.build }}; do
+            stage="release-stage/$p"
+            rm -rf "$stage"
+            mkdir -p "$stage/adapters"
+            cp -R "binaries/$p/." "$stage/"
+            cp -R "binaries/adapters/$p/." "$stage/adapters/"
+            tar -czf "release-assets/backbone-$version-$p.tar.gz" -C "$stage" .
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binaries-${{ matrix.platform }}
+          path: release-assets/*
+          if-no-files-found: error
+
+  vsix:
+    name: VSIX extensions
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          cache: npm
+      - name: Install dependencies
+        shell: bash
+        run: |
+          npm ci
+          npm ci --prefix editors/vscode
+      # One target at a time: bin/ and sources/ are wiped first, and
+      # BACKBONE_VSIX_TARGET makes the vscode:prepublish hook that
+      # vsce runs stage this target instead of the linux host.
+      - name: Package per-target VSIX files
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          mkdir -p release-assets
+          for t in win32-x64 linux-x64 darwin-x64 darwin-arm64; do
+            rm -rf editors/vscode/bin editors/vscode/sources
+            (
+              cd editors/vscode
+              BACKBONE_VSIX_TARGET="$t" npx vsce package \
+                --target "$t" \
+                --out "../../release-assets/backbone-$version-$t.vsix" \
+                --allow-missing-repository
+            )
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vsix
+          path: release-assets/*
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    needs: [binaries, vsix]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Checksums
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          (cd release-assets && sha256sum * > "backbone-$version-checksums.txt")
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          generate_release_notes: true
+          files: release-assets/*
