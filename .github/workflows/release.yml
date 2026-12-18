@@ -56,11 +56,13 @@ jobs:
           - platform: windows-x64
             runner: windows-latest
             build: "windows-x64"
-          # macos-latest is arm64; the x64 tree is cross-built there
-          # (Go cross-compiles, TS fetches its platform package,
-          # Dart cross-compiles with --target-arch).
+          # macOS runners are required: Dart cannot cross-compile to
+          # macOS from Linux/Windows. macos-14 is the stable arm64
+          # label; the x64 tree is cross-built there (Go
+          # cross-compiles, TS fetches its platform package, Dart
+          # cross-compiles within macOS with --target-arch).
           - platform: macos-arm64
-            runner: macos-latest
+            runner: macos-14
             build: "macos-arm64 macos-x64"
     steps:
       - uses: actions/checkout@v7
