@@ -188,6 +188,14 @@ func stageDartAdapter(root, stage string) bool {
 		fmt.Fprintf(os.Stderr, "dart staging copy: %v\n", err)
 		return false
 	}
+	// A fresh checkout has no .dart_tool/package_config.json, so the
+	// copied payload cannot resolve its own package until pub get runs.
+	pub := exec.Command("dart", "pub", "get")
+	pub.Dir = dest
+	if o, err := pub.CombinedOutput(); err != nil {
+		fmt.Fprintf(os.Stderr, "dart staging pub get: %v\n%s\n", err, o)
+		return false
+	}
 	return true
 }
 
