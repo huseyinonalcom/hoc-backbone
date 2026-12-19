@@ -21,7 +21,8 @@ library.
 ## Install
 
 - **VS Code:** [Backbone on the Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=huseyinonalcom.backbone).
-- **Cursor and other VS Code forks:** the VSIX for your platform from the
+- **Cursor and other VS Code forks:** [Backbone on Open VSX](https://open-vsx.org/extension/huseyinonalcom/backbone),
+  or the VSIX for your platform from the
   [latest release](https://github.com/huseyinonalcom/hoc-backbone/releases/latest).
 - **Command line:** the linux-x64 or windows-x64 archive from the
   [latest release](https://github.com/huseyinonalcom/hoc-backbone/releases/latest).

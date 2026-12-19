@@ -21,7 +21,7 @@ The extension activates in workspaces that contain a `backbone.config.mts` file.
 
 ### Cursor and other VS Code forks
 
-The extension is not on Open VSX yet. Download the VSIX for your platform (`win32-x64`, `linux-x64`, `darwin-x64`, or `darwin-arm64`) from the [latest release](https://github.com/huseyinonalcom/hoc-backbone/releases/latest) and install it:
+Install **Backbone** from [Open VSX](https://open-vsx.org/extension/huseyinonalcom/backbone), the registry Cursor, VSCodium, and Windsurf use: search for "Backbone" in the Extensions view. To install offline, download the VSIX for your platform (`win32-x64`, `linux-x64`, `darwin-x64`, or `darwin-arm64`) from the [latest release](https://github.com/huseyinonalcom/hoc-backbone/releases/latest) and install it:
 
 ```bash
 cursor --install-extension backbone-<version>-<platform>.vsix

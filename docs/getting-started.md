@@ -13,8 +13,10 @@ on the command line, or in CI. All three run the same kernel.
 
 Install **Backbone** from the
 [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=huseyinonalcom.backbone)
-(`code --install-extension huseyinonalcom.backbone`). For Cursor and
-other VS Code forks, download the VSIX for your platform from the
+(`code --install-extension huseyinonalcom.backbone`). Cursor and
+other VS Code forks install it from
+[Open VSX](https://open-vsx.org/extension/huseyinonalcom/backbone);
+offline, download the VSIX for your platform from the
 [latest release](https://github.com/huseyinonalcom/hoc-backbone/releases/latest)
 and install it with `<editor> --install-extension <file>.vsix`.
 

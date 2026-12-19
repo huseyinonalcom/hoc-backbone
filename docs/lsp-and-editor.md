@@ -22,8 +22,9 @@ touch.
 
 Install **Backbone** from the
 [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=huseyinonalcom.backbone).
-The extension is not on Open VSX yet, so in Cursor and other VS Code
-forks, install the VSIX for your platform from the
+In Cursor and other VS Code forks, install it from
+[Open VSX](https://open-vsx.org/extension/huseyinonalcom/backbone),
+or install the VSIX for your platform from the
 [latest release](https://github.com/huseyinonalcom/hoc-backbone/releases/latest).
 
 The extension (an LSP client; source in `editors/vscode`) activates

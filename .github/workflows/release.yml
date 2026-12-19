@@ -191,3 +191,17 @@ jobs:
             npx --yes @vscode/vsce@^4.1.0 publish --oidc \
               --packagePath "release-assets/backbone-$version-$t.vsix"
           done
+      # Open VSX (Cursor, VSCodium, Windsurf) via trusted publishing:
+      # the namespace huseyinonalcom trusts this repo + release.yml.
+      # Runs even if the Marketplace step failed; either registry can
+      # be re-published by hand from the release assets. No OVSX_PAT:
+      # ovsx prefers a token over OIDC when one is set.
+      - name: Publish VSIXes to Open VSX
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          for t in win32-x64 linux-x64 darwin-x64 darwin-arm64; do
+            npx --yes ovsx@1.5.0 publish --trusted-publishing \
+              --packagePath "release-assets/backbone-$version-$t.vsix"
+          done
