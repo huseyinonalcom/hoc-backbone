@@ -583,6 +583,51 @@ v0.0.1 does not skip.
   read-set rehashing), LSP local 2.0 s (target ≤ 300 ms: missed —
   overlay runs re-harvest the full scope), kernel heap ~100 MB
   (target < 2 GB incl. adapters: kernel side only measured).
+- §23 profile, v0.0.2 (2026-12-19; same machine, 10 000 files,
+  `-benchtime=1x`, one benchmark per process). The benchmarks now
+  have a multi-package layout (`...Multi`: 200 packages × 50 files,
+  each package's `Entry` calling the next — a linear import chain,
+  so transitive read sets are large) beside the single-package worst
+  case, a warm-unchanged case, per-iteration edits in the warm case
+  (the first 1% of files, i.e. 2 packages), and a `harvestObserver`
+  hook reporting adapter calls and time per kind. "Rest" is scan,
+  config, assembly, evaluation, and emit (ns/op minus the observed
+  harvest time).
+
+  | Run | Total | Adapter | Rehash + cache load | Rest |
+  |---|---|---|---|---|
+  | multi cold | 67.4 s | 62.5 s (1 full) | — | 4.9 s |
+  | multi warm, 1% edited | 115.3 s | 22.9 s (probe 11.5 + emit 11.4) | 88.1 s | 4.2 s |
+  | multi warm, unchanged | 97.7 s | 10.4 s (probe) | 82.9 s | 4.4 s |
+  | multi LSP local | 13.4 s | 10.4 s (1 full, cache off) | — | 3.0 s |
+  | single cold | 103.3 s | 98.6 s (1 full) | — | 4.7 s |
+  | single warm, 1% edited | 119.9 s | 115.4 s (probe 58.8 + emit 56.6) | 0.8 s | 3.7 s |
+  | single warm, unchanged | 64.4 s | 59.3 s (probe) | 0.9 s | 4.2 s |
+  | single LSP local | 61.5 s | 58.6 s (1 full, cache off) | — | 2.9 s |
+
+  Findings:
+  - Multi-package warm runs are dominated by the kernel's
+    `rehashReads`: every unit's read set lists its transitive
+    imports' files, and the kernel re-reads and re-hashes each file
+    once per unit (no per-run memo; the Go adapter has one). With
+    the import chain that is ~10⁶ file reads per run. A per-run
+    path→hash memo bounds it to one read per file.
+  - An adapter call costs the same with empty `emit` as with full
+    `emit` (multi: probe 10.4 s vs LSP full 10.4 s; single: 59.3 s
+    vs 58.6 s). The time is package loading and type checking, not
+    per-file record building, so C13 (filter before record
+    building) has little to gain on these layouts.
+  - Cold adapter time includes the Go build cache filling for a new
+    tree (multi: 62.5 s cold vs ~10.4 s for any later load).
+  - Skipping the probe (C12) removes one ~10 s load from edited warm
+    runs and the only load from unchanged ones. LSP with the cache
+    on (C14) still pays one full adapter load (~10 s) per edit: the
+    300 ms target needs the adapter to load less than the whole
+    scope (only the edited units and their imports) or to stay
+    resident between runs.
+  - The earlier LSP figure (2.0 s) does not reproduce: an overlay
+    run is a full adapter load, which takes 58.6 s on the
+    single-package layout.
 
 ## Phase 5 — lifecycle emit, graph, LSP, reports, conformance (§16, §18, §22, §24, Appendix A)
 

@@ -190,6 +190,17 @@ type transportCache struct {
 	desc         *adapterclient.Describe
 }
 
+// harvestObserver is nil outside benchmarks. kind is "full" (cache off),
+// "probe" (empty emit), "emit" (changed units), or "rehash" (unit keys
+// and cache loads after the probe); n is the emit or unit count.
+var harvestObserver func(kind string, n int, d time.Duration)
+
+func observe(kind string, n int, start time.Time) {
+	if harvestObserver != nil {
+		harvestObserver(kind, n, time.Since(start))
+	}
+}
+
 type unitEntry struct {
 	Members     []string                      `json:"members"`
 	Files       []adapterclient.HarvestRecord `json:"files"`
@@ -200,19 +211,27 @@ func harvestViaTransport(ctx context.Context, bridge, lang string, req adaptercl
 	if !tc.enabled {
 		r := req
 		r.Emit = append([]string(nil), req.Scope...)
+		start := time.Now()
 		recs, err := adapterclient.HarvestContext(ctx, bridge, lang, r, timeout)
+		observe("full", len(r.Emit), start)
 		return recs, err != nil
 	}
 	// Warm probe: request-level records arrive even with empty emit.
 	probe := req
 	probe.Emit = []string{}
+	start := time.Now()
 	recs1, err1 := adapterclient.HarvestContext(ctx, bridge, lang, probe, timeout)
+	observe("probe", 0, start)
 	if err1 != nil {
 		r := req
 		r.Emit = append([]string(nil), req.Scope...)
+		start := time.Now()
 		recs, err := adapterclient.HarvestContext(ctx, bridge, lang, r, timeout)
+		observe("full", len(r.Emit), start)
 		return recs, err != nil
 	}
+	start = time.Now()
+	units := 0
 	cachedFiles := map[string]adapterclient.HarvestRecord{}
 	var cachedDiags []adapterclient.HarvestRecord
 	var emitNeeded []string
@@ -221,6 +240,7 @@ func harvestViaTransport(ctx context.Context, bridge, lang string, req adaptercl
 		if rec.Record != "unit" {
 			continue
 		}
+		units++
 		if rec.Uncacheable {
 			emitNeeded = append(emitNeeded, rec.Members...)
 			continue
@@ -246,13 +266,16 @@ func harvestViaTransport(ctx context.Context, bridge, lang string, req adaptercl
 		}
 		cachedDiags = append(cachedDiags, entry.Diagnostics...)
 	}
+	observe("rehash", units, start)
 	sort.Strings(emitNeeded)
 	if len(emitNeeded) == 0 {
 		return mergeRecords(recs1, recs1, cachedFiles, cachedDiags, recs1), false
 	}
 	r2 := req
 	r2.Emit = emitNeeded
+	start = time.Now()
 	recs2, err2 := adapterclient.HarvestContext(ctx, bridge, lang, r2, timeout)
+	observe("emit", len(emitNeeded), start)
 	// Store freshly harvested units (all members present).
 	storeUnits(tc, recs2, unitKeys)
 	return mergeRecords(recs2, recs1, cachedFiles, cachedDiags, recs2), err2 != nil
