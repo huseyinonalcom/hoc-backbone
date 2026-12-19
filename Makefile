@@ -10,11 +10,11 @@ PREFIX ?= $(LOCALAPPDATA)/Programs/backbone
 # -ec also stops make's direct-exec fast path (which bypasses
 # the shell for plain commands like `mkdir`) and halts a recipe
 # at its first failing line, matching per-line invocation.
-ifneq ($(shell where sh 2>nul),)
+ifneq ($(findstring sh.exe,$(shell where sh 2>&1)),)
 POSIX_SH := sh
-else ifneq ($(shell if exist "C:\Program Files\Git\bin\sh.exe" echo yes 2>nul),)
+else ifneq ($(shell if exist "C:\Program Files\Git\bin\sh.exe" echo yes),)
 POSIX_SH := C:/Program Files/Git/bin/sh.exe
-else ifneq ($(shell if exist "%LOCALAPPDATA%\Programs\Git\bin\sh.exe" echo yes 2>nul),)
+else ifneq ($(shell if exist "%LOCALAPPDATA%\Programs\Git\bin\sh.exe" echo yes),)
 POSIX_SH := $(shell echo %LOCALAPPDATA%)/Programs/Git/bin/sh.exe
 endif
 ifneq ($(POSIX_SH),)
