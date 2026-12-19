@@ -32,11 +32,7 @@ endif
 # Newest Dart on this machine (PATH, FVM, Flutter and standalone
 # installs; scripts/find-dart.mjs). Empty when none is found.
 # Override with `make DART=/path/to/dart`.
-ifeq ($(OS),Windows_NT)
-DART ?= $(shell node scripts/find-dart.mjs 2>nul)
-else
-DART ?= $(shell node scripts/find-dart.mjs 2>/dev/null)
-endif
+DART ?= $(shell node scripts/find-dart.mjs)
 
 build:
 	$(MAKE) build-client
