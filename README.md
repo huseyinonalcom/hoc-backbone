@@ -93,6 +93,7 @@ Building needs Go, Node.js, and (for the Dart adapter) the Dart SDK.
 
 ```bash
 make build          # kernel + bridge, adapters, and the VS Code extension (.vsix)
+make vsix           # VS Code extension for this machine, under dist/vsix/
 make build-client   # kernel + bridge and the VS Code extension only (no adapters)
 make build-kernel   # kernel + bridge only, staged under bin/
 make build-adapters # Go/TS/Dart adapters only, staged under bin/adapters/
@@ -113,7 +114,17 @@ bin/
 
 The kernel finds the bridge beside its own executable (after `BACKBONE_ADAPTER_BRIDGE`, before `PATH`; §6.4). The bridge is never staged inside the adapters folder: it sits beside the kernel, and the payloads sit under the sibling `adapters/<lang>/` folders.
 
-`make binaries` builds release trees for every platform under `binaries/`, and `./install.sh` (Windows: `.\install.ps1`) copies the tree for your platform into `~/.local/backbone` (Windows: `%LOCALAPPDATA%\Programs\backbone`; `PREFIX=<dir>` overrides it). The kernel and bridge binaries under `binaries/<platform>/` and the repo-local `editors/vscode/backbone.vsix` are tracked in git; the adapter payloads under `binaries/adapters/<platform>/` are built locally and gitignored.
+`make binaries` builds release trees for every platform under `binaries/`, and `./install.sh` (Windows: `.\install.ps1`) copies the tree for your platform into `~/.local/backbone` (Windows: `%LOCALAPPDATA%\Programs\backbone`; `PREFIX=<dir>` overrides it). Nothing under `binaries/` is tracked in git; release builds compile everything from source on CI.
+
+### Building the extension locally
+
+`node scripts/build-vsix.mjs` (or `make vsix`) packages the extension for this machine as `dist/vsix/backbone-<version>-<target>.vsix`. It needs Go and Node.js; the extension builds the adapters itself on first activation. Pass a target (`win32-x64`, `linux-x64`, `darwin-arm64`, ...) to cross-package, and `--install <editor>` to install the result:
+
+```bash
+node scripts/build-vsix.mjs --install code     # VS Code
+node scripts/build-vsix.mjs --install cursor   # Cursor (also codium, windsurf)
+make vsix INSTALL=cursor TARGET=win32-x64
+```
 
 ### Layout
 

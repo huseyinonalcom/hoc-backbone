@@ -1,4 +1,4 @@
-.PHONY: build build-client build-kernel build-adapters build-extension install binaries test typecheck analyze-dart check-versions clean
+.PHONY: build build-client build-kernel build-adapters build-extension vsix install binaries test typecheck analyze-dart check-versions clean
 
 ifeq ($(OS),Windows_NT)
 EXE=.exe
@@ -72,8 +72,12 @@ binaries: build
 	node scripts/build-binaries.mjs
 
 build-extension:
-	npm ci
-	(cd editors/vscode && npm ci && npm run package)
+	node scripts/build-vsix.mjs
+
+# VSIX for this machine under dist/vsix/; `make vsix TARGET=linux-x64`
+# cross-packages, `make vsix INSTALL=cursor` also installs it.
+vsix:
+	node scripts/build-vsix.mjs $(TARGET) $(if $(INSTALL),--install $(INSTALL))
 
 test:
 	node scripts/check-versions.mjs
@@ -93,6 +97,6 @@ analyze-dart:
 	fi
 
 clean:
-	rm -rf bin binaries node_modules
+	rm -rf bin binaries dist/vsix node_modules
 	rm -rf adapters/ts/dist runtime/dist npm/backbone/dist
 	rm -rf adapters/dart/.dart_tool

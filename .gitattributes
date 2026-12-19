@@ -11,4 +11,3 @@ conformance/fixtures/** text eol=lf
 *.exe binary
 *.vsix binary
 *.tar.gz binary
-binaries/** binary

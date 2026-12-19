@@ -18,7 +18,10 @@ other VS Code forks install it from
 [Open VSX](https://open-vsx.org/extension/huseyinonalcom/backbone);
 offline, download the VSIX for your platform from the
 [latest release](https://github.com/huseyinonalcom/hoc-backbone/releases/latest)
-and install it with `<editor> --install-extension <file>.vsix`.
+and install it with `<editor> --install-extension <file>.vsix`. To
+build it from a checkout instead, run
+`node scripts/build-vsix.mjs --install <editor>` (needs Go and
+Node.js).
 
 The extension ships the kernel and bridge binaries plus the adapter
 sources, and builds each adapter on your machine on first
