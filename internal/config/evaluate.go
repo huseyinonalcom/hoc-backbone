@@ -22,7 +22,7 @@ import (
 type ModuleInfo struct {
 	Source string // source id (§4.4)
 	SHA256 string // hex of the file bytes
-	Path   string // real filesystem path ("" for built-in presets)
+	Path   string // real filesystem path
 }
 
 // EvalResult is the evaluated root config plus provenance.

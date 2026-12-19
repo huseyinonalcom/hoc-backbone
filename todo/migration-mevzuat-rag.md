@@ -1,5 +1,13 @@
 # Migration: mevzuat-rag old backbone → HOC Backbone (spec v3.9)
 
+> **Historical.** This records the spec v3.9 pilot. Presets, generators,
+> codegen, and hooks described below were removed or deferred in spec
+> v3.12 and do not exist in v0.0.1. Current state (2026-12-19):
+> mevzuat-rag runs the HOC Backbone composite GitHub Action in CI with
+> a signature-only `backbone.config.mts` (no presets, generators, or
+> hooks), and the check is green. Follow-up work (switching `Calls`
+> from ID strings to references) is tracked in mevzuat-rag's own TODO.
+
 Status: pilot v2 running (2026-12-14). Baseline: mevzuat-rag HEAD `0dc3696`,
 old gate green (`ok: true`). The §6–§20 kernel slices are implemented in
 hoc-backbone; mevzuat-rag has an additive `backbone.config.mts` (preset +

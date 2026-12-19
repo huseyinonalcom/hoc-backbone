@@ -11,7 +11,7 @@ backbone <command> [flags]
 | Command | Effect |
 |---|---|
 | `check` | Evaluate and write artifacts (§16.2). |
-| `prep` | Write generated outputs, then evaluate. |
+| `prep` | Same as `check` (codegen is deferred). |
 | `report` | `check`, and write `.backbone/reports/`. |
 | `ir` | Print the final IR as one line of canonical JSON. |
 | `ignore list` | List ignore entries (§14.5). |

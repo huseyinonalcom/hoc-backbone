@@ -1,5 +1,5 @@
 // Package rules evaluates config rules and directory entries (§13) and applies
-// preset qualification and overrides (§5.3, §5.5).
+// overrides (§5.5).
 package rules
 
 import (
@@ -17,16 +17,6 @@ import (
 	"github.com/huseyinonalcom/hoc-backbone/internal/selector"
 	"github.com/huseyinonalcom/hoc-backbone/internal/version"
 )
-
-// Qualify prefixes ids declared in a preset (§5.3): dag-cycle in recommended
-// becomes recommended/dag-cycle. Root ids stay unqualified. Node type names
-// are not namespaced.
-func Qualify(presetName, id string) string {
-	if presetName == "" || strings.Contains(id, "/") {
-		return id
-	}
-	return presetName + "/" + id
-}
 
 // Options carries evaluation inputs beyond the IR and config.
 type Options struct {
