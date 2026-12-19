@@ -15,6 +15,35 @@ first activation, and activates in workspaces that contain a
   stale relative to your unsaved buffers, and warns when an adapter
   failed to build.
 
+## Getting started
+
+Add a `backbone.config.mts` at the root of your workspace, for
+example:
+
+```ts
+export default {
+  version: 1,
+  nodeTypes: {
+    Handler: { type: "languagePrimitives.go.function.exported" },
+  },
+  directories: [{ id: "internal", path: "internal", canNotContain: ["Handler"] }],
+  rules: [],
+};
+```
+
+The [configuration guide](https://github.com/huseyinonalcom/hoc-backbone/blob/master/docs/configuration.md)
+covers node types, directories, and rules. The same analysis runs
+on the command line and in CI through the
+[GitHub Action](https://github.com/huseyinonalcom/hoc-backbone/blob/master/docs/github-action.md);
+see the [repository](https://github.com/huseyinonalcom/hoc-backbone)
+for release archives.
+
+## Requirements
+
+The extension builds an adapter only for the languages in your
+workspace, with that language's toolchain: Go for Go files, Node.js
+for TypeScript and JavaScript files, and the Dart SDK for Dart files.
+
 ## Adapter builds
 
 The VSIX ships the kernel + bridge binaries and the adapter
@@ -49,17 +78,5 @@ failed; clicking it opens the view.
 
 ## Development
 
-```sh
-npm install
-npm run build:server   # stage kernel + bridge + adapter sources for this platform
-npm run compile
-npm run package        # produce backbone.vsix with @vscode/vsce
-code --install-extension backbone.vsix
-npm run smoke          # extension-host test in a downloaded VS Code
-```
-
-`node scripts/build-server.js --all` stages per-target kernel,
-bridge, and sources for every supported platform into `bin/` and
-`sources/` for multi-target packaging. Packaging builds only the
-kernel and bridge; it does not fail when adapter binaries or
-toolchains are missing on the packaging machine.
+Build instructions live in
+[editors/vscode/DEVELOPMENT.md](https://github.com/huseyinonalcom/hoc-backbone/blob/master/editors/vscode/DEVELOPMENT.md).

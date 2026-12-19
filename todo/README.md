@@ -4,6 +4,8 @@ Working notes for unfinished spec work. User documentation lives in
 [`../docs`](../docs/index.md); the normative spec is
 [`spec-v3.md`](spec-v3.md).
 
+- [plan-v0.0.2.md](plan-v0.0.2.md) — the next release: scope,
+  open decisions, and what stays deferred.
 - [roadmap.md](roadmap.md) — audit of spec v3.12 work not yet
   implemented, phased, with the v0.0.1 lock at the top.
 - [config-simplification-todo.md](config-simplification-todo.md) —
@@ -11,14 +13,12 @@ Working notes for unfinished spec work. User documentation lives in
 - [migration-mevzuat-rag.md](migration-mevzuat-rag.md) — mevzuat-rag
   migration pilot notes.
 
-## Immediate release steps
+## Next release
 
-- Commit the working tree and tag `v0.0.1` (version source of truth:
-  root `VERSION` file, enforced by `scripts/check-versions.mjs`).
-- Rebuild the VS Code `.vsix` so it bundles the current server,
-  adapters, and icon.
+v0.0.2: Open VSX publishing, release hygiene, and the warm-run and
+LSP performance targets. See [plan-v0.0.2.md](plan-v0.0.2.md).
 
-## Planned later (explicitly not v0.0.1)
+## Planned later (not v0.0.2)
 
 - Plugin flow (§19 hook runner + §21 post-IR commands).
 - Codegen (§20 + Appendix C builtins).

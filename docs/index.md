@@ -18,24 +18,27 @@ Current release: **v0.0.1**. The normative text is the spec
 spec (`todo/spec-v3-runtime.md`) covers the TypeScript runtime
 library.
 
-## Quickstart
+## Install
 
-```bash
-make build          # kernel + adapters + extension; build-kernel/build-adapters build subsets
-make test           # version check, Go tests, typecheck, npm tests
+- **VS Code:** [Backbone on the Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=huseyinonalcom.backbone).
+- **Cursor and other VS Code forks:** the VSIX for your platform from the
+  [latest release](https://github.com/huseyinonalcom/hoc-backbone/releases/latest).
+- **Command line:** the linux-x64 or windows-x64 archive from the
+  [latest release](https://github.com/huseyinonalcom/hoc-backbone/releases/latest).
+- **CI:** `uses: huseyinonalcom/hoc-backbone@v0.0.1`; see
+  [GitHub Actions](github-action.md).
 
-bin/backbone check --root <your-repo>
-```
-
-With no config file, a run is empty: housekeeping writes `.backbone/`
-and empty artifacts, and the exit code is 0. See
+Then, in a repository root, run `backbone check`. With no config
+file, a run is empty: housekeeping writes `.backbone/` and empty
+artifacts, and the exit code is 0. See
 [Getting started](getting-started.md) for the full first run.
 
 ## Documentation
 
-- [Getting started](getting-started.md) — build layout, first check, artifacts.
+- [Getting started](getting-started.md) — install, first check, artifacts.
 - [Configuration](configuration.md) — `backbone.config.mts` keys, node types, rules.
 - [CLI reference](cli.md) — commands, flags, exit codes.
+- [GitHub Actions](github-action.md) — running Backbone in CI.
 - [Adapters](adapters.md) — transport, locate order, Go/TS/Dart harvest.
 - [Harvest cache](cache.md) — unit keys, warm runs, `--no-cache`.
 - [LSP and editor](lsp-and-editor.md) — language server and the VS Code extension.

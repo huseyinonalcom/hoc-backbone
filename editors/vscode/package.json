@@ -4,10 +4,14 @@
   "description": "Structural analysis for Go, TypeScript, and Dart repositories, powered by the Backbone language server.",
   "version": "0.0.1",
   "publisher": "huseyinonalcom",
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "https://github.com/huseyinonalcom/hoc-backbone.git"
+  },
+  "homepage": "https://github.com/huseyinonalcom/hoc-backbone#readme",
+  "bugs": {
+    "url": "https://github.com/huseyinonalcom/hoc-backbone/issues"
   },
   "icon": "icon.png",
   "engines": {

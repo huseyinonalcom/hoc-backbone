@@ -762,7 +762,7 @@ Future<List<Map<String, Object?>>> harvestDart(HarvestRequest req) async {
         }
         diagnostics.add({
           'record': 'diagnostic',
-          'id': 'backbone/dart/${e.diagnosticCode.name}',
+          'id': 'backbone/dart/${e.diagnosticCode.lowerCaseName}',
           'path': rel,
           'range': range,
           'syntax': true,

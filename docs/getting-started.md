@@ -4,20 +4,70 @@ title: Getting started
 
 # Getting started
 
-## Prerequisites
+## Install
 
-- Go (kernel and Go adapter).
-- Node.js (TypeScript adapter at build and run time; the adapter pins `typescript@7.1.1-rc` and release trees vendor its dependencies, including the native platform package).
-- Dart SDK (optional; needed only for Dart repositories. Release trees carry a compiled Dart adapter binary, but its analyzer still needs a discoverable SDK at run time).
+Pick the route that matches where you want results: in the editor,
+on the command line, or in CI. All three run the same kernel.
 
-## Build
+### Editor extension
+
+Install **Backbone** from the
+[Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=huseyinonalcom.backbone)
+(`code --install-extension huseyinonalcom.backbone`). For Cursor and
+other VS Code forks, download the VSIX for your platform from the
+[latest release](https://github.com/huseyinonalcom/hoc-backbone/releases/latest)
+and install it with `<editor> --install-extension <file>.vsix`.
+
+The extension ships the kernel and bridge binaries plus the adapter
+sources, and builds each adapter on your machine on first
+activation, only for the languages present in the workspace. That
+needs the Go toolchain for Go files, Node.js for TypeScript and
+JavaScript files, and the Dart SDK for Dart files. See
+[LSP and editor](lsp-and-editor.md).
+
+### Release archive
+
+Each [release](https://github.com/huseyinonalcom/hoc-backbone/releases/latest)
+carries `backbone-<version>-linux-x64.tar.gz` and
+`backbone-<version>-windows-x64.tar.gz`, each a self-contained tree
+with the kernel, the bridge, and prebuilt adapters. Extract it into
+a directory and add that directory to your `PATH`:
+
+```bash
+mkdir -p ~/.local/backbone
+tar -xzf backbone-<version>-linux-x64.tar.gz -C ~/.local/backbone
+export PATH="$HOME/.local/backbone:$PATH"
+```
+
+```powershell
+$dir = "$env:LOCALAPPDATA\Programs\backbone"
+New-Item -ItemType Directory -Force $dir | Out-Null
+tar -xzf backbone-<version>-windows-x64.tar.gz -C $dir
+# then add $dir to your user PATH
+```
+
+At run time the TypeScript adapter needs Node.js, and the Dart
+adapter needs a discoverable Dart SDK (`DART_SDK` or `dart` on
+`PATH`). Verify the download against
+`backbone-<version>-checksums.txt` from the same release. There is
+no macOS archive; on macOS, use the extension or build from source.
+
+### GitHub Actions
+
+See [GitHub Actions](github-action.md).
+
+### From source
+
+Building needs Go, Node.js (the TypeScript adapter pins
+`typescript@7.1.1-rc`), and the Dart SDK for the Dart adapter.
 
 ```bash
 make build
 make test
 ```
 
-`make build` runs `build-client` (kernel, bridge, and extension) and `build-adapters` in order. It stages one self-contained tree:
+`make build` runs `build-client` (kernel, bridge, and extension) and
+`build-adapters` in order. It stages one self-contained tree:
 
 ```
 bin/
@@ -31,48 +81,11 @@ bin/
 The kernel finds the bridge beside its own executable, or through
 `BACKBONE_ADAPTER_BRIDGE`, or on `PATH`. See [Adapters](adapters.md).
 
-## Install
-
-Build the release binaries first (`make binaries`), then run the
-install script for your platform from the repository root. It
-copies the self-contained release tree built under `binaries/`
-into `~/.local/backbone` (Windows:
-`%LOCALAPPDATA%\Programs\backbone`), then you add that directory
-to your PATH:
-
-```bash
-./install.sh
-```
-
-```powershell
-.\install.ps1
-```
-
-`make binaries` builds the release trees under `binaries/` for
-every platform (needs Go, Node.js, and the Dart SDK). The kernel
-and bridge binaries in each platform folder are versioned in git;
-the adapter payloads under `binaries/adapters/<platform>/` are
-built locally and gitignored, and the install scripts merge the
-platform folder with its adapters folder into the install
-directory. Set `PREFIX=<dir>` to choose another install
-directory. Built trees vendor the TypeScript adapter's
-dependencies, including its native platform package, so they work
-outside this repository. Node.js is needed at run time for that
-adapter, and the Dart adapter binary needs a discoverable Dart SDK
-at run time.
-
-The editor extension (VSIX) takes the other route: it ships only
-the kernel and bridge binaries plus the adapter sources, and
-builds each adapter payload on your machine on first activation,
-lazily per language present in the workspace (Go toolchain,
-Node.js, Dart SDK respectively). Discovery checks the
-`backbone.toolchain.go` / `.node` / `.dart` settings, then `PATH`,
-then common install locations; a wizard prompts for the executable
-path when discovery fails. The **Backbone Adapters** Explorer view
-and output channel show which adapters built, which failed (with
-the error), and which toolchains are missing, with Retry and
-Locate Toolchain actions. The assembled server lives in the
-extension's global storage; `backbone.serverPath` overrides it.
+To install from source, run `make binaries`, then `./install.sh`
+(Windows: `.\install.ps1`) from the repository root. It copies the
+release tree for your platform into `~/.local/backbone` (Windows:
+`%LOCALAPPDATA%\Programs\backbone`; `PREFIX=<dir>` overrides it);
+add that directory to your `PATH`.
 
 ## First run
 
@@ -98,11 +111,15 @@ Useful flags: `--root <dir>`, `--no-cache`, `--no-housekeeping`,
 ```ts
 export default {
   version: 1,
-  directories: [{ id: "src", path: "src", canNotContain: [] }],
+  nodeTypes: {
+    Handler: { type: "languagePrimitives.go.function.exported" },
+  },
+  directories: [{ id: "internal", path: "internal", canNotContain: ["Handler"] }],
   rules: [],
 };
 ```
 
-The config language is a static subset evaluated by the kernel's
-own parser; adapters are never involved. See
-[Configuration](configuration.md).
+This declares one node type, every exported Go function, and
+reports any that live under `internal/`. The config language is a
+static subset evaluated by the kernel's own parser; adapters are
+never involved. See [Configuration](configuration.md).

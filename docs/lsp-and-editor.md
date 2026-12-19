@@ -20,8 +20,21 @@ touch.
 
 ## VS Code extension
 
-`editors/vscode` contains the Backbone extension (LSP client). It
-activates on workspaces containing `backbone.config.mts`. Settings:
+Install **Backbone** from the
+[Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=huseyinonalcom.backbone).
+The extension is not on Open VSX yet, so in Cursor and other VS Code
+forks, install the VSIX for your platform from the
+[latest release](https://github.com/huseyinonalcom/hoc-backbone/releases/latest).
+
+The extension (an LSP client; source in `editors/vscode`) activates
+in workspaces containing `backbone.config.mts`. It bundles the
+kernel and bridge, and builds the adapter for each language in the
+workspace on first activation, using the Go toolchain, Node.js, or
+the Dart SDK. The **Backbone Adapters** view in the Explorer shows
+which adapters built, which failed (with the error), and which
+toolchains are missing, with Retry and Locate Toolchain actions.
+
+Settings:
 
 | Setting | Effect |
 |---|---|
