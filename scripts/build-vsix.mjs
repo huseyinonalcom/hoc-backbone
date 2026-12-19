@@ -14,7 +14,7 @@
 // Needs Go (the kernel and bridge are compiled into the VSIX) and
 // Node.js/npm. Adapters are built by the extension on first activation,
 // so Dart is not needed to package.
-import { execFileSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -55,9 +55,13 @@ out = resolve(out ?? join(root, "dist", "vsix", `backbone-${version}-${target}.v
 // shell; quote arguments with spaces for it.
 const shell = process.platform === "win32";
 const run = (cmd, argv, cwd, env = process.env) => {
-  const quoted = shell ? argv.map((a) => (/\s/.test(a) ? `"${a}"` : a)) : argv;
-  console.log(`> ${cmd} ${quoted.join(" ")}`);
-  execFileSync(cmd, quoted, { cwd, stdio: "inherit", shell, env });
+  const line = [cmd, ...argv.map((a) => (/\s/.test(a) ? `"${a}"` : a))].join(" ");
+  console.log(`> ${line}`);
+  if (shell) {
+    execSync(line, { cwd, stdio: "inherit", env });
+  } else {
+    execFileSync(cmd, argv, { cwd, stdio: "inherit", env });
+  }
 };
 
 // build-server.js stages the root typescript compiler and @types/node
