@@ -650,9 +650,10 @@ full-run completion and buffer open. Remaining deviations:
   overlay + last-full-IR evaluation (§22.3/§23 targets missed:
   whole-repo re-harvest per edit burst). Publishing filters to
   eligible classes, so results are correct but slow. Overlays are
-  consumed by the Go and TS harvests (TS parses buffer text
-  checker-less via `createSourceFile`); the Dart harvest still
-  ignores overlays.
+  consumed by the Go, TS, and Dart harvests (TS parses buffer text
+  checker-less via `createSourceFile`; Dart reads buffers through the
+  analyzer's `OverlayResourceProvider`, covered by the overlay case in
+  `adapters/dart/test/smoke.dart`).
 - A queued run blocked on the §3.8 lock cannot be cancelled while
   waiting (cancellation applies once the pipeline starts).
 - Exit/EOF waits unboundedly for in-flight runs to finish

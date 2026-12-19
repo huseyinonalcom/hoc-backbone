@@ -51,46 +51,65 @@ Future<void> main() async {
     check(fixturePubGet.exitCode == 0,
         'dart pub get in fixture: ${fixturePubGet.stderr}');
 
-    final request = jsonEncode({
-      'protocol': 2,
-      'op': 'harvest',
-      'repoRoot': fixture.path,
-      'language': 'dart',
-      'scope': ['lib/a.dart'],
-      'emit': ['lib/a.dart'],
-      'settings': <String, Object?>{},
-    });
-    final proc = await Process.start('dart', [bin, 'harvest'],
-        workingDirectory: fixture.path);
-    proc.stdin.write('$request\n');
-    await proc.stdin.close();
-    final out = await proc.stdout
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .toList()
-        .timeout(const Duration(minutes: 2));
-    final code = await proc.exitCode;
-    check(code == 0, 'harvest exit $code');
+    // Harvests lib/a.dart and returns its declaration names, or null
+    // when no file record for it arrived.
+    Future<Set<String>?> harvestA(String label,
+        [List<Map<String, String>>? overlays]) async {
+      final request = jsonEncode({
+        'protocol': 2,
+        'op': 'harvest',
+        'repoRoot': fixture!.path,
+        'language': 'dart',
+        'scope': ['lib/a.dart'],
+        'emit': ['lib/a.dart'],
+        'settings': <String, Object?>{},
+        if (overlays != null) 'overlays': overlays,
+      });
+      final proc = await Process.start('dart', [bin, 'harvest'],
+          workingDirectory: fixture.path);
+      proc.stdin.write('$request\n');
+      await proc.stdin.close();
+      final out = await proc.stdout
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .toList()
+          .timeout(const Duration(minutes: 2));
+      final code = await proc.exitCode;
+      check(code == 0, '$label: harvest exit $code');
 
-    var sawFile = false;
-    var sawEnd = false;
-    final declNames = <String>{};
-    for (final line in out) {
-      if (line.trim().isEmpty) continue;
-      final rec = jsonDecode(line) as Map<String, Object?>;
-      if (rec['record'] == 'file' && rec['path'] == 'lib/a.dart') {
-        sawFile = true;
-        for (final d in (rec['declarations'] as List? ?? const [])) {
-          declNames.add((d as Map)['name'] as String? ?? '');
+      Set<String>? declNames;
+      var sawEnd = false;
+      for (final line in out) {
+        if (line.trim().isEmpty) continue;
+        final rec = jsonDecode(line) as Map<String, Object?>;
+        if (rec['record'] == 'file' && rec['path'] == 'lib/a.dart') {
+          declNames ??= <String>{};
+          for (final d in (rec['declarations'] as List? ?? const [])) {
+            declNames.add((d as Map)['name'] as String? ?? '');
+          }
         }
+        if (rec['record'] == 'end') sawEnd = true;
       }
-      if (rec['record'] == 'end') sawEnd = true;
+      check(declNames != null, '$label: file record for lib/a.dart');
+      check(sawEnd, '$label: end record');
+      return declNames;
     }
-    check(sawFile, 'harvest emits file record for lib/a.dart');
-    check(declNames.contains('helper'),
-        'harvest declares helper (got $declNames)');
-    check(declNames.contains('run'), 'harvest declares run (got $declNames)');
-    check(sawEnd, 'harvest emits end record');
+
+    final disk = await harvestA('disk') ?? const <String>{};
+    check(disk.contains('helper'), 'disk: declares helper (got $disk)');
+    check(disk.contains('run'), 'disk: declares run (got $disk)');
+    check(!disk.contains('extra'), 'disk: no extra (got $disk)');
+
+    // An unsaved buffer adds a function that is not on disk.
+    final overlaid = await harvestA('overlay', [
+      {
+        'path': 'lib/a.dart',
+        'text': 'int helper() => 1;\nint run() => helper();\nint extra() => 2;\n',
+      },
+    ]) ?? const <String>{};
+    check(overlaid.contains('extra'),
+        'overlay: declares extra from the buffer (got $overlaid)');
+    check(overlaid.contains('run'), 'overlay: declares run (got $overlaid)');
   } catch (e) {
     failures.add('harvest round trip failed: $e');
   } finally {
