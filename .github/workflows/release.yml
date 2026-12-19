@@ -103,7 +103,7 @@ jobs:
             cp -R "binaries/adapters/$p/." "$stage/adapters/"
             tar -czf "release-assets/backbone-$version-$p.tar.gz" -C "$stage" .
           done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: binaries-${{ matrix.platform }}
           path: release-assets/*
@@ -146,7 +146,7 @@ jobs:
                 --allow-missing-repository
             )
           done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: vsix
           path: release-assets/*
@@ -160,7 +160,7 @@ jobs:
       contents: write
       id-token: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: release-assets
           merge-multiple: true
@@ -169,7 +169,7 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME#v}"
           (cd release-assets && sha256sum * > "backbone-$version-checksums.txt")
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ github.ref_name }}
           name: ${{ github.ref_name }}
