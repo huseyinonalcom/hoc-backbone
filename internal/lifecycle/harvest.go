@@ -188,11 +188,12 @@ type transportCache struct {
 	scanSet      []string
 	loweredBytes []byte
 	desc         *adapterclient.Describe
+	env          []string
 }
 
-// harvestObserver is nil outside benchmarks. kind is "full" (cache off),
-// "probe" (empty emit), "emit" (changed units), or "rehash" (unit keys
-// and cache loads after the probe); n is the emit or unit count.
+// harvestObserver is nil outside benchmarks. kind is "full" (cache off
+// or cold manifest miss), "probe" (empty emit), "emit" (changed units),
+// or "rehash" (unit keys and cache loads); n is the emit or unit count.
 var harvestObserver func(kind string, n int, d time.Duration)
 
 func observe(kind string, n int, start time.Time) {
@@ -207,6 +208,11 @@ type unitEntry struct {
 	Diagnostics []adapterclient.HarvestRecord `json:"diagnostics"`
 }
 
+type harvestManifest struct {
+	Packages []adapterclient.HarvestRecord `json:"packages"`
+	Units    []adapterclient.HarvestRecord `json:"units"`
+}
+
 func harvestViaTransport(ctx context.Context, bridge, lang string, req adapterclient.HarvestRequest, timeout int, tc transportCache) ([]adapterclient.HarvestRecord, bool) {
 	if !tc.enabled {
 		r := req
@@ -216,41 +222,52 @@ func harvestViaTransport(ctx context.Context, bridge, lang string, req adaptercl
 		observe("full", len(r.Emit), start)
 		return recs, err != nil
 	}
-	// Warm probe: request-level records arrive even with empty emit.
-	probe := req
-	probe.Emit = []string{}
-	start := time.Now()
-	recs1, err1 := adapterclient.HarvestContext(ctx, bridge, lang, probe, timeout)
-	observe("probe", 0, start)
-	if err1 != nil {
+	tc.env = closureEnv()
+	memo := map[string]*string{}
+	mkey, merr := manifestKeyFor(tc, lang)
+	var manifest harvestManifest
+	hasManifest := false
+	if merr == nil {
+		if data, ok := cache.LoadEntry(tc.cacheDir, mkey); ok {
+			if err := json.Unmarshal(data, &manifest); err == nil && len(manifest.Units) > 0 {
+				hasManifest = true
+			}
+		}
+	}
+	if !hasManifest {
+		// Cold cache (no manifest): one full harvest populates both
+		// the unit entries and the manifest.
 		r := req
 		r.Emit = append([]string(nil), req.Scope...)
 		start := time.Now()
 		recs, err := adapterclient.HarvestContext(ctx, bridge, lang, r, timeout)
 		observe("full", len(r.Emit), start)
+		if err == nil {
+			unitKeys := keysForUnits(tc, recs, memo)
+			storeUnits(tc, recs, unitKeys)
+			if merr == nil {
+				saveManifest(tc.cacheDir, mkey, recs)
+			}
+		}
 		return recs, err != nil
 	}
-	start = time.Now()
-	units := 0
+
+	// Warm path: rehash the manifest's read sets and load cached units
+	// before starting any adapter process.
+	start := time.Now()
 	cachedFiles := map[string]adapterclient.HarvestRecord{}
 	var cachedDiags []adapterclient.HarvestRecord
 	var emitNeeded []string
-	unitKeys := map[string]string{} // join(members) -> key
-	for _, rec := range recs1 {
-		if rec.Record != "unit" {
-			continue
-		}
-		units++
+	for _, rec := range manifest.Units {
 		if rec.Uncacheable {
 			emitNeeded = append(emitNeeded, rec.Members...)
 			continue
 		}
-		key, kerr := unitKeyFor(tc, rec)
+		key, kerr := unitKeyFor(tc, rec, memo)
 		if kerr != nil {
 			emitNeeded = append(emitNeeded, rec.Members...)
 			continue
 		}
-		unitKeys[strings.Join(rec.Members, "\x00")] = key
 		data, ok := cache.LoadEntry(tc.cacheDir, key)
 		if !ok {
 			emitNeeded = append(emitNeeded, rec.Members...)
@@ -266,19 +283,160 @@ func harvestViaTransport(ctx context.Context, bridge, lang string, req adaptercl
 		}
 		cachedDiags = append(cachedDiags, entry.Diagnostics...)
 	}
-	observe("rehash", units, start)
+	observe("rehash", len(manifest.Units), start)
+	requestLevel := make([]adapterclient.HarvestRecord, 0, len(manifest.Packages)+len(manifest.Units))
+	requestLevel = append(requestLevel, manifest.Packages...)
+	requestLevel = append(requestLevel, manifest.Units...)
 	sort.Strings(emitNeeded)
 	if len(emitNeeded) == 0 {
-		return mergeRecords(recs1, recs1, cachedFiles, cachedDiags, recs1), false
+		return mergeRecords(requestLevel, requestLevel, cachedFiles, cachedDiags, nil), false
 	}
+
+	// Some units missed: emit only those units in one adapter call.
 	r2 := req
 	r2.Emit = emitNeeded
 	start = time.Now()
 	recs2, err2 := adapterclient.HarvestContext(ctx, bridge, lang, r2, timeout)
 	observe("emit", len(emitNeeded), start)
-	// Store freshly harvested units (all members present).
+	if err2 != nil {
+		return mergeRecords(recs2, requestLevel, cachedFiles, cachedDiags, recs2), true
+	}
+
+	// Verify fresh unit records against what we emitted. If membership
+	// moved or a non-emitted unit's fresh key is not in cache, emit
+	// those units in a follow-up call.
+	emitted := map[string]bool{}
+	for _, p := range emitNeeded {
+		emitted[p] = true
+	}
+	var followUp []string
+	unitKeys := map[string]string{}
+	for _, u := range recs2 {
+		if u.Record != "unit" {
+			continue
+		}
+		allEmitted := true
+		for _, m := range u.Members {
+			if !emitted[m] {
+				allEmitted = false
+				break
+			}
+		}
+		if allEmitted {
+			if !u.Uncacheable {
+				if key, kerr := unitKeyFor(tc, u, memo); kerr == nil {
+					unitKeys[strings.Join(u.Members, "\x00")] = key
+				}
+			}
+			continue
+		}
+		// Non-emitted unit: ensure its fresh key is cached and its
+		// files are loaded into cachedFiles.
+		if u.Uncacheable {
+			followUp = append(followUp, u.Members...)
+			continue
+		}
+		key, kerr := unitKeyFor(tc, u, memo)
+		if kerr != nil {
+			followUp = append(followUp, u.Members...)
+			continue
+		}
+		data, ok := cache.LoadEntry(tc.cacheDir, key)
+		if !ok {
+			followUp = append(followUp, u.Members...)
+			continue
+		}
+		var entry unitEntry
+		if err := json.Unmarshal(data, &entry); err != nil || !equalStrings(entry.Members, u.Members) {
+			followUp = append(followUp, u.Members...)
+			continue
+		}
+		for _, f := range entry.Files {
+			if _, present := cachedFiles[f.Path]; !present {
+				cachedFiles[f.Path] = f
+			}
+		}
+	}
 	storeUnits(tc, recs2, unitKeys)
-	return mergeRecords(recs2, recs1, cachedFiles, cachedDiags, recs2), err2 != nil
+
+	latestFresh := recs2
+	allFresh := recs2
+	if len(followUp) > 0 {
+		sort.Strings(followUp)
+		r3 := req
+		r3.Emit = followUp
+		start = time.Now()
+		recs3, err3 := adapterclient.HarvestContext(ctx, bridge, lang, r3, timeout)
+		observe("emit", len(followUp), start)
+		if err3 != nil {
+			return mergeRecords(recs3, requestLevel, cachedFiles, cachedDiags, append(allFresh, recs3...)), true
+		}
+		storeUnits(tc, recs3, keysForUnits(tc, recs3, memo))
+		latestFresh = recs3
+		allFresh = append(allFresh, recs3...)
+	}
+	if merr == nil {
+		saveManifest(tc.cacheDir, mkey, latestFresh)
+	}
+	return mergeRecords(latestFresh, requestLevel, cachedFiles, cachedDiags, allFresh), false
+}
+
+func manifestKeyFor(tc transportCache, lang string) (string, error) {
+	toolVersion := ""
+	if tc.desc != nil && tc.desc.Toolchain != nil {
+		toolVersion = tc.desc.Toolchain.Version
+	}
+	adapterVersion := ""
+	var immutable []string
+	if tc.desc != nil {
+		adapterVersion = tc.desc.AdapterVersion
+		immutable = tc.desc.ImmutableRoots
+	}
+	key, err := cache.UnitKey(cache.HarvestKeyInputs{
+		ScanSet:          tc.scanSet,
+		LoweredConfig:    tc.loweredBytes,
+		Env:              tc.env,
+		RepoRoot:         tc.root,
+		KernelVersion:    version.Version,
+		AdapterVersion:   adapterVersion,
+		ToolchainVersion: toolVersion,
+		ImmutableRoots:   immutable,
+	})
+	if err != nil {
+		return "", err
+	}
+	return "manifest-" + lang + "-" + key, nil
+}
+
+func saveManifest(cacheDir, key string, records []adapterclient.HarvestRecord) {
+	m := harvestManifest{}
+	for _, r := range records {
+		switch r.Record {
+		case "package":
+			m.Packages = append(m.Packages, r)
+		case "unit":
+			m.Units = append(m.Units, r)
+		}
+	}
+	if len(m.Units) == 0 {
+		return
+	}
+	if data, err := json.Marshal(m); err == nil {
+		_ = cache.SaveEntry(cacheDir, key, data)
+	}
+}
+
+func keysForUnits(tc transportCache, records []adapterclient.HarvestRecord, memo map[string]*string) map[string]string {
+	out := map[string]string{}
+	for _, r := range records {
+		if r.Record != "unit" || r.Uncacheable {
+			continue
+		}
+		if key, err := unitKeyFor(tc, r, memo); err == nil {
+			out[strings.Join(r.Members, "\x00")] = key
+		}
+	}
+	return out
 }
 
 func mergeRecords(requestLevel []adapterclient.HarvestRecord, _ []adapterclient.HarvestRecord, cachedFiles map[string]adapterclient.HarvestRecord, cachedDiags []adapterclient.HarvestRecord, fresh []adapterclient.HarvestRecord) []adapterclient.HarvestRecord {
@@ -387,8 +545,8 @@ func storeUnits(tc transportCache, records []adapterclient.HarvestRecord, unitKe
 	}
 }
 
-func unitKeyFor(tc transportCache, unit adapterclient.HarvestRecord) (string, error) {
-	reads := rehashReads(tc.root, unit.Reads)
+func unitKeyFor(tc transportCache, unit adapterclient.HarvestRecord, memo map[string]*string) (string, error) {
+	reads := rehashReads(tc.root, unit.Reads, memo)
 	toolVersion := ""
 	if tc.desc != nil && tc.desc.Toolchain != nil {
 		toolVersion = tc.desc.Toolchain.Version
@@ -399,11 +557,15 @@ func unitKeyFor(tc transportCache, unit adapterclient.HarvestRecord) (string, er
 		adapterVersion = tc.desc.AdapterVersion
 		immutable = tc.desc.ImmutableRoots
 	}
+	env := tc.env
+	if env == nil {
+		env = closureEnv()
+	}
 	return cache.UnitKey(cache.HarvestKeyInputs{
 		ReadSet:          reads,
 		ScanSet:          tc.scanSet,
 		LoweredConfig:    tc.loweredBytes,
-		Env:              closureEnv(),
+		Env:              env,
 		RepoRoot:         tc.root,
 		KernelVersion:    version.Version,
 		AdapterVersion:   adapterVersion,
@@ -412,9 +574,15 @@ func unitKeyFor(tc transportCache, unit adapterclient.HarvestRecord) (string, er
 	})
 }
 
-func rehashReads(root string, reads []adapterclient.Read) []cache.Read {
+func rehashReads(root string, reads []adapterclient.Read, memo map[string]*string) []cache.Read {
 	out := make([]cache.Read, 0, len(reads))
 	for _, r := range reads {
+		if memo != nil {
+			if sum, ok := memo[r.Path]; ok {
+				out = append(out, cache.Read{Path: r.Path, SHA256: sum})
+				continue
+			}
+		}
 		abs := r.Path
 		if !filepath.IsAbs(abs) {
 			abs = filepath.Join(root, filepath.FromSlash(strings.TrimSuffix(abs, "/")))
@@ -433,6 +601,9 @@ func rehashReads(root string, reads []adapterclient.Read) []cache.Read {
 		} else if b, err := os.ReadFile(abs); err == nil {
 			s := "sha256:" + hashBytes(b)
 			sum = &s
+		}
+		if memo != nil {
+			memo[r.Path] = sum
 		}
 		out = append(out, cache.Read{Path: r.Path, SHA256: sum})
 	}
