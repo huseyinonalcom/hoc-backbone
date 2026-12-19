@@ -781,6 +781,14 @@ selector categories), covered by the dart-catalog conformance
 golden. See Locked for v0.0.1.
 
 
+## Decisions recorded for v0.0.2
+
+- License: MIT (`LICENSE`, `editors/vscode/LICENSE`).
+- macOS: no macOS CI build job. Kernel and bridge cross-compile, and
+  the darwin VSIXes build the Dart adapter on the client's Mac.
+- String-prop references: the kernel does not follow string IDs in
+  tracked props; consumers (mevzuat-rag `Calls`) switch to references.
+
 ## Deferred by spec v3.12 — not v0.0.1, not missing against v0.0.1
 
 These are substantively correct in the code for v0.0.1; the work is
