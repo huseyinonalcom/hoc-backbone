@@ -8,7 +8,7 @@
 #
 # Usage:
 #   - uses: actions/checkout@v7
-#   - uses: huseyinonalcom/hoc-backbone@v0.0.1-DEV
+#   - uses: huseyinonalcom/hoc-backbone@v0.0.2
 #     with:
 #       adapters: auto   # go.mod -> go, tsconfig.json/package.json -> ts,
 #                        # pubspec.yaml -> dart; or an explicit "go,ts" list

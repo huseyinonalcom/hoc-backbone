@@ -46,7 +46,7 @@ Run Backbone in CI with the composite action in this repository. It builds the k
 
 ```yaml
 - uses: actions/checkout@v7
-- uses: huseyinonalcom/hoc-backbone@v0.0.1
+- uses: huseyinonalcom/hoc-backbone@v0.0.2
   with:
     adapters: auto # or an explicit list such as "go" or "go,ts"
 ```

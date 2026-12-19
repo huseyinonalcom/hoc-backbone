@@ -1,6 +1,6 @@
 {
   "name": "backbone",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "private": true,
   "description": "Config types for HOC Backbone (Appendix A.1, spec v3.11).",
   "type": "module",

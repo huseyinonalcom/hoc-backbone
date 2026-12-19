@@ -17,7 +17,7 @@ import (
 )
 
 // Usage is the text printed for --help.
-const Usage = `backbone — structural analysis for a repository (v0.0.1, Draft v3.12)
+const Usage = `backbone — structural analysis for a repository (v0.0.2, Draft v3.12)
 
 usage: backbone <command> [flags]
 

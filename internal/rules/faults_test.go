@@ -92,7 +92,7 @@ func TestKernelFaultAggregation(t *testing.T) {
 	if f.File != "" || f.Range != nil || f.Target != nil || f.BackboneID != "" {
 		t.Fatalf("aggregated result must have no subjects: %+v", f)
 	}
-	for _, want := range []string{"3 kernel fault(s)", "0.0.1", ".backbone/artifacts/crash/run123.json"} {
+	for _, want := range []string{"3 kernel fault(s)", "0.0.2", ".backbone/artifacts/crash/run123.json"} {
 		if !strings.Contains(f.Detail, want) {
 			t.Fatalf("detail %q missing %q", f.Detail, want)
 		}

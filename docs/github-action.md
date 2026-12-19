@@ -23,7 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: huseyinonalcom/hoc-backbone@v0.0.1
+      - uses: huseyinonalcom/hoc-backbone@v0.0.2
         with:
           adapters: auto
 ```
@@ -44,7 +44,7 @@ errors. See the [CLI reference](cli.md).
 
 ## Pinning
 
-Pin a release tag such as `@v0.0.1`; release tags never move. Tags
+Pin a release tag such as `@v0.0.2`; release tags never move. Tags
 with a suffix (`@v0.0.2-DEV`) are development bookmarks that can
 move without notice.
 
@@ -63,7 +63,7 @@ move without notice.
       repository: example/sdk
       path: sdk
   - run: mv "$GITHUB_WORKSPACE/sdk" "$GITHUB_WORKSPACE/../sdk"
-  - uses: huseyinonalcom/hoc-backbone@v0.0.1
+  - uses: huseyinonalcom/hoc-backbone@v0.0.2
   ```
 
 - **TypeScript and Dart.** Install your dependencies (`npm ci`,

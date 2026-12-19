@@ -2,7 +2,7 @@
   "name": "backbone",
   "displayName": "Backbone",
   "description": "Structural analysis for Go, TypeScript, and Dart repositories, powered by the Backbone language server.",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "publisher": "huseyinonalcom",
   "license": "MIT",
   "repository": {

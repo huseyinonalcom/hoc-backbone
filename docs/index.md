@@ -13,7 +13,7 @@ the repository, harvests declarations with per-language adapters,
 assembles nodes and edges into an IR, and evaluates rules against
 that graph.
 
-Current release: **v0.0.1**. The normative text is the spec
+Current release: **v0.0.2**. The normative text is the spec
 (Draft v3.12, `todo/spec-v3.md` in the repository); the runtime
 spec (`todo/spec-v3-runtime.md`) covers the TypeScript runtime
 library.
@@ -26,7 +26,7 @@ library.
   [latest release](https://github.com/huseyinonalcom/hoc-backbone/releases/latest).
 - **Command line:** the linux-x64 or windows-x64 archive from the
   [latest release](https://github.com/huseyinonalcom/hoc-backbone/releases/latest).
-- **CI:** `uses: huseyinonalcom/hoc-backbone@v0.0.1`; see
+- **CI:** `uses: huseyinonalcom/hoc-backbone@v0.0.2`; see
   [GitHub Actions](github-action.md).
 
 Then, in a repository root, run `backbone check`. With no config

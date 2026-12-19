@@ -12,7 +12,7 @@ const PLATFORM = process.platform;
 const ARCH = process.arch;
 const EXT = PLATFORM === "win32" ? ".exe" : "";
 const TARGET = `${PLATFORM}-${ARCH}`;
-const VERSION = "0.0.1";
+const VERSION = "0.0.2";
 
 function writeTree(root, files) {
   for (const [rel, content] of Object.entries(files)) {

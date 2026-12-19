@@ -220,7 +220,7 @@ async function runAdapterBuild(
   try {
     const version = String(
       (context.extension.packageJSON as { version?: string }).version ??
-        "0.0.1"
+        "0.0.2"
     );
     const { serverPath, results } = await vscode.window.withProgress(
       {

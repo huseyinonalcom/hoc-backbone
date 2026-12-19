@@ -8,4 +8,4 @@ const Name = "backbone"
 // mirrored by the root VERSION file). scripts/check-versions.mjs
 // enforces that VERSION, this constant, every package manifest, and
 // the adapter describe literals all agree.
-const Version = "0.0.1"
+const Version = "0.0.2"

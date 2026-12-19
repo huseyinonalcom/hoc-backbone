@@ -1,4 +1,4 @@
-{"id":1,"jsonrpc":"2.0","result":{"capabilities":{"positionEncoding":"utf-16","textDocumentSync":{"change":1,"openClose":true,"save":true}},"serverInfo":{"name":"backbone","version":"0.0.1"}}}
+{"id":1,"jsonrpc":"2.0","result":{"capabilities":{"positionEncoding":"utf-16","textDocumentSync":{"change":1,"openClose":true,"save":true}},"serverInfo":{"name":"backbone","version":"0.0.2"}}}
 {"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"diagnostics":[{"code":"no-thing","message":"thing found","range":{"end":{"character":30,"line":7},"start":{"character":0,"line":7}},"severity":1,"source":"backbone"}],"uri":"__ROOT_URI__/src/a.go"}}
 {"jsonrpc":"2.0","method":"backbone/irStatus","params":{"ageMs":0,"finishedAt":0,"fresh":true,"runId":""}}
 {"id":99,"jsonrpc":"2.0","result":null}

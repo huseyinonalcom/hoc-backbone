@@ -512,7 +512,7 @@ func buildEnv(root string) []string {
 
 // Version is this adapter's release version. The root VERSION file
 // is the source of truth; scripts/check-versions.mjs enforces it.
-const Version = "0.0.1"
+const Version = "0.0.2"
 
 // Describe is this adapter's --describe document (§6.4).
 func Describe() protocol.Describe {

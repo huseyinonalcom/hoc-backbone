@@ -5,7 +5,7 @@ import type { Describe } from "./protocol.js";
 
 // Release version: keep in sync with the root VERSION file
 // (enforced by scripts/check-versions.mjs).
-export const adapterVersion = "0.0.1";
+export const adapterVersion = "0.0.2";
 
 function platformPackageName(): string {
   const os = process.platform === "win32" ? "win32" : process.platform === "darwin" ? "darwin" : "linux";
