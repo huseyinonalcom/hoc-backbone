@@ -1,3 +1,0 @@
-{
-  "note": "RT6 scenario: a read node calls a write node. chain mode fails with effect_policy_call nested under handler_failed (RT4, RT5). The conformance harness builds the runtime, runs the scenario through printScenario, and compares the canonical payload to expected.json."
-}

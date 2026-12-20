@@ -1,3 +1,5 @@
+// ignore_for_file: unused_local_variable
+
 void dbQuery() {}
 
 void Function() captureAndReturn() {
@@ -15,6 +17,7 @@ void mutateCaptured() {
   void inc() {
     n += 1;
   }
+
   inc();
 }
 

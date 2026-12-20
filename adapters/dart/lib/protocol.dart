@@ -1,7 +1,7 @@
 /// Adapter protocol types — GENERATED from
 /// schema/adapter-protocol.schema.json by
 /// scripts/gen-adapter-protocol.mjs. Do not edit by hand;
-/// regenerate after running `backbone schema`.
+/// regenerate after running `go run ./cmd/schemaemit`.
 library;
 
 const int protocolVersion = 2;
@@ -13,6 +13,7 @@ class AdapterDecl {
     this.component,
     this.container,
     required this.exported,
+    this.fields,
     this.member,
     required this.name,
     required this.primitive,
@@ -27,6 +28,7 @@ class AdapterDecl {
   final bool? component;
   final String? container;
   final bool exported;
+  final List<Field>? fields;
   final bool? member;
   final String name;
   final String primitive;
@@ -41,6 +43,7 @@ class AdapterDecl {
         component: json['component'] as bool?,
         container: json['container'] as String?,
         exported: json['exported'] as bool? ?? false,
+        fields: json['fields'] == null ? null : ((json['fields'] as List?) ?? const []).map((e) => Field.fromJson((e as Map).cast<String, Object?>())).toList(),
         member: json['member'] as bool?,
         name: json['name'] as String? ?? '',
         primitive: json['primitive'] as String? ?? '',
@@ -56,6 +59,7 @@ class AdapterDecl {
         if (component != null) 'component': component,
         if (container != null) 'container': container,
         'exported': exported,
+        if (fields != null) 'fields': fields?.map((e) => e.toJson()).toList(),
         if (member != null) 'member': member,
         'name': name,
         'primitive': primitive,
@@ -156,6 +160,34 @@ class EntryRef {
   Map<String, Object?> toJson() => {
         'index': index,
         'list': list,
+      };
+}
+
+class Field {
+  const Field({
+    required this.name,
+    this.optional,
+    this.tags,
+    required this.type,
+  });
+
+  final String name;
+  final bool? optional;
+  final Map<String, String>? tags;
+  final String type;
+
+  factory Field.fromJson(Map<String, Object?> json) => Field(
+        name: json['name'] as String? ?? '',
+        optional: json['optional'] as bool?,
+        tags: json['tags'] == null ? null : ((json['tags'] as Map?) ?? const {}).cast<String, String>(),
+        type: json['type'] as String? ?? '',
+      );
+
+  Map<String, Object?> toJson() => {
+        'name': name,
+        if (optional != null) 'optional': optional,
+        if (tags != null) 'tags': tags,
+        'type': type,
       };
 }
 

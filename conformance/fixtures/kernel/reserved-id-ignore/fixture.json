@@ -1,0 +1,4 @@
+{
+  "id": "reserved-id-ignore",
+  "note": "A ignore entry id of backbone uses the reserved first segment: a config tool error (exit 2), and no artifacts are written."
+}

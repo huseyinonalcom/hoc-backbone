@@ -1,29 +1,29 @@
-# Backbone composite action: builds the kernel, bridge, and only the
-# language adapters the consumer workspace needs (from this repo at the
-# pinned ref), then runs backbone. No release download and no paid
-# GitHub features: standard runners plus public setup-*/setup-dart
-# actions are enough, for Go, TypeScript, Dart, and future languages
-# (add the bridge route, a builder case in scripts/build-for-ci.mjs,
-# and a detection marker there).
+# Backbone composite action: builds the server, bridge, internal
+# check runner, and only the language adapters the consumer workspace
+# needs (from this repo at the pinned ref), then runs the check. No
+# release download and no paid GitHub features: standard runners plus
+# public setup-* actions (and a git clone of Flutter for Flutter
+# packages) are enough. To support a new language, add its bridge
+# route and a builder case in scripts/build-for-ci.mjs.
 #
 # Usage:
 #   - uses: actions/checkout@v7
-#   - uses: huseyinonalcom/hoc-backbone@v0.0.1-DEV
+#   - uses: huseyinonalcom/hoc-backbone@v0.0.2
 #     with:
-#       adapters: auto   # go.mod -> go, tsconfig.json/package.json -> ts,
-#                        # pubspec.yaml -> dart; or an explicit "go,ts" list
+#       adapters: auto   # the languages backbone.config.mts scans,
+#                        # or an explicit "go,ts" list
 name: Backbone
-description: "Build backbone with the workspace's language adapters and run it (default: check)."
+description: "Build backbone adapters and run the structural check."
 
 inputs:
   adapters:
-    description: "auto, or a comma/space separated subset of: go, ts, dart"
+    description: "auto (the languages the config scans), or a comma/space separated subset of: go, ts, dart"
     required: false
     default: "auto"
-  args:
-    description: "backbone command and flags (the workspace root is appended as --root)"
+  fail-on:
+    description: "error, warning, or info: the severity at which the job fails"
     required: false
-    default: "check"
+    default: "error"
   go-version:
     description: "Go version to build with; empty reads this repo's go.mod"
     required: false
@@ -33,7 +33,11 @@ inputs:
     required: false
     default: "26"
   dart-sdk:
-    description: "Dart SDK channel/version for the Dart adapter toolchain"
+    description: "Dart SDK channel/version for the Dart adapter toolchain (non-Flutter workspaces)"
+    required: false
+    default: "stable"
+  flutter-version:
+    description: "Flutter branch or tag to clone when a scanned Dart package depends on Flutter"
     required: false
     default: "stable"
 
@@ -63,40 +67,56 @@ runs:
         fi
         echo "go-version=$GO_VERSION" >> "$GITHUB_OUTPUT"
 
+    # The kernel is Go, so Go is needed even when no Go code is scanned.
+    - name: Set up Go
+      uses: actions/setup-go@v7
+      with:
+        go-version: ${{ steps.versions.outputs.go-version }}
+        cache: false
+
     - name: Detect adapters and toolchains
       id: detect
       shell: bash
       env:
         INPUT_ADAPTERS: ${{ inputs.adapters }}
+        GOTOOLCHAIN: auto
       run: |
-        need_go=false; need_node=false; need_dart=false
-        mark() {
-          case "$1" in
+        if [ "$INPUT_ADAPTERS" = "auto" ] || [ -z "$INPUT_ADAPTERS" ]; then
+          DETECT="$RUNNER_TEMP/backbone-detect/backbone-internal"
+          (cd "$GITHUB_ACTION_PATH" && CGO_ENABLED=0 go build -buildvcs=false -o "$DETECT" ./cmd/backbone-internal)
+          [ -f "$DETECT.exe" ] && DETECT="$DETECT.exe"
+          langs=$("$DETECT" --languages --root "$GITHUB_WORKSPACE" | tr -d '\r' | tr '\n' ' ')
+        else
+          langs=$(echo "$INPUT_ADAPTERS" | tr ',' ' ')
+        fi
+        langs=$(echo $langs)
+        need_go=false; need_node=false; need_dart=false; need_flutter=false
+        for tok in $langs; do
+          case "$tok" in
             go) need_go=true ;;
             ts) need_node=true ;;
             dart) need_dart=true ;;
           esac
-        }
-        if [ "$INPUT_ADAPTERS" = "auto" ] || [ -z "$INPUT_ADAPTERS" ]; then
-          W="$GITHUB_WORKSPACE"
-          find "$W" -maxdepth 3 -name node_modules -prune -o -name .git -prune -o -name go.mod -print | grep -q . && mark go
-          find "$W" -maxdepth 3 -name node_modules -prune -o -name .git -prune -o \( -name tsconfig.json -o -name package.json \) -print | grep -q . && mark ts
-          find "$W" -maxdepth 3 -name node_modules -prune -o -name .git -prune -o -name pubspec.yaml -print | grep -q . && mark dart
-        else
-          for tok in $(echo "$INPUT_ADAPTERS" | tr ',' ' '); do mark "$tok"; done
+        done
+        if [ "$need_dart" = true ]; then
+          # A package that depends on the Flutter SDK needs `flutter pub get`.
+          while read -r spec; do
+            if grep -Eq '^[[:space:]]+sdk:[[:space:]]*flutter[[:space:]]*$' "$spec"; then
+              need_flutter=true
+            fi
+          done < <(find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 4 -type d \
+                     \( -name node_modules -o -name .git -o -name .backbone -o -name bin \
+                        -o -name dist -o -name build -o -name .dart_tool \) -prune \
+                     -o -type f -name pubspec.yaml -print)
         fi
+        echo "adapters: ${langs:-none} (flutter: $need_flutter)"
         {
+          echo "adapters=$(echo $langs | tr ' ' ',')"
           echo "need-go=$need_go"
           echo "need-node=$need_node"
           echo "need-dart=$need_dart"
+          echo "need-flutter=$need_flutter"
         } >> "$GITHUB_OUTPUT"
-
-    - name: Set up Go
-      if: steps.detect.outputs.need-go == 'true'
-      uses: actions/setup-go@v7
-      with:
-        go-version: ${{ steps.versions.outputs.go-version }}
-        cache: false
 
     - name: Set up Node.js
       if: steps.detect.outputs.need-node == 'true'
@@ -104,8 +124,20 @@ runs:
       with:
         node-version: ${{ inputs.node-version }}
 
+    - name: Set up Flutter
+      if: steps.detect.outputs.need-flutter == 'true'
+      shell: bash
+      env:
+        FLUTTER_VERSION: ${{ inputs.flutter-version }}
+      run: |
+        FLUTTER_DIR="$RUNNER_TEMP/flutter"
+        git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$FLUTTER_DIR"
+        echo "$FLUTTER_DIR/bin" >> "$GITHUB_PATH"
+        # The first run downloads the engine and the bundled Dart SDK.
+        "$FLUTTER_DIR/bin/flutter" --version
+
     - name: Set up Dart
-      if: steps.detect.outputs.need-dart == 'true'
+      if: steps.detect.outputs.need-dart == 'true' && steps.detect.outputs.need-flutter != 'true'
       uses: dart-lang/setup-dart@v1
       with:
         sdk: ${{ inputs.dart-sdk }}
@@ -113,14 +145,13 @@ runs:
     - name: Build backbone and adapters
       shell: bash
       env:
-        INPUT_ADAPTERS: ${{ inputs.adapters }}
+        ADAPTERS: ${{ steps.detect.outputs.adapters }}
         # setup-go pins GOTOOLCHAIN=local; auto lets nested modules
         # (consumer workspace, adapter modules) switch toolchains.
         GOTOOLCHAIN: auto
       run: |
         node "$GITHUB_ACTION_PATH/scripts/build-for-ci.mjs" \
-          --adapters "$INPUT_ADAPTERS" \
-          --workspace "$GITHUB_WORKSPACE" \
+          --adapters "$ADAPTERS" \
           --out "$RUNNER_TEMP/backbone-bin"
 
     - name: Download workspace Go modules
@@ -131,20 +162,43 @@ runs:
         # runner's module cache must be filled before the run.
         GOTOOLCHAIN: auto
       run: |
-        find "$GITHUB_WORKSPACE" -maxdepth 3 -name node_modules -prune -o -name .git -prune -o -name go.mod -print |
+        find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 4 -type d \
+          \( -name node_modules -o -name .git -o -name .backbone -o -name bin \
+             -o -name dist -o -name build -o -name .dart_tool \) -prune \
+          -o -type f -name go.mod -print |
           while read -r mod; do
             dir=$(dirname "$mod")
             echo "go mod download in ${dir#"$GITHUB_WORKSPACE"/}"
             (cd "$dir" && go mod download)
           done
 
-    - name: Run backbone
+    - name: Get workspace Dart packages
+      if: steps.detect.outputs.need-dart == 'true'
+      shell: bash
+      run: |
+        # The analyzer resolves package: imports from each package's
+        # .dart_tool/package_config.json.
+        find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 4 -type d \
+          \( -name node_modules -o -name .git -o -name .backbone -o -name bin \
+             -o -name dist -o -name build -o -name .dart_tool \) -prune \
+          -o -type f -name pubspec.yaml -print |
+          while read -r spec; do
+            dir=$(dirname "$spec")
+            if grep -Eq '^[[:space:]]+sdk:[[:space:]]*flutter[[:space:]]*$' "$spec"; then
+              echo "flutter pub get in ${dir#"$GITHUB_WORKSPACE"/}"
+              (cd "$dir" && flutter pub get)
+            else
+              echo "dart pub get in ${dir#"$GITHUB_WORKSPACE"/}"
+              (cd "$dir" && dart pub get)
+            fi
+          done
+
+    - name: Run Backbone check
       shell: bash
       env:
-        INPUT_ARGS: ${{ inputs.args }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
         GOTOOLCHAIN: auto
       run: |
-        BIN="$RUNNER_TEMP/backbone-bin/backbone"
+        BIN="$RUNNER_TEMP/backbone-bin/backbone-internal"
         [ -f "$BIN.exe" ] && BIN="$BIN.exe"
-        # shellcheck disable=SC2086 -- args is intentionally word-split
-        "$BIN" $INPUT_ARGS --root "$GITHUB_WORKSPACE"
+        "$BIN" --check --fail-on "$INPUT_FAIL_ON" --root "$GITHUB_WORKSPACE"

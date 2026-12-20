@@ -1,11 +1,10 @@
 {
   "name": "hoc-backbone",
   "private": true,
-  "description": "HOC Backbone starter: kernel, language adapters, and runtime skeletons.",
+  "description": "HOC Backbone: language server, language adapters, editor extension, and config types.",
   "workspaces": [
     "adapters/ts",
-    "runtime",
-    "npm/backbone"
+    "npm/hoc-backbone"
   ],
   "scripts": {
     "build": "npm run build --workspaces --if-present",

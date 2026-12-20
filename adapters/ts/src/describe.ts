@@ -5,7 +5,7 @@ import type { Describe } from "./protocol.js";
 
 // Release version: keep in sync with the root VERSION file
 // (enforced by scripts/check-versions.mjs).
-export const adapterVersion = "0.0.1";
+export const adapterVersion = "0.0.2";
 
 function platformPackageName(): string {
   const os = process.platform === "win32" ? "win32" : process.platform === "darwin" ? "darwin" : "linux";
@@ -44,7 +44,7 @@ function typescriptVersion(): string {
   return "unknown";
 }
 
-/** Immutable roots: the TypeScript package dirs, fixed by the pin (§6.4, §23). */
+/** Immutable roots: the TypeScript package dirs, fixed by the pin. */
 function immutableRoots(): string[] {
   const roots: string[] = [];
   const pkgDir = typescriptPackageDir();
@@ -60,7 +60,7 @@ function immutableRoots(): string[] {
   return roots;
 }
 
-/** Toolchain is the pinned TypeScript 7.1.1-rc package (§6.4). */
+/** Toolchain is the pinned TypeScript 7.1.1-rc package. */
 export function describe(): Describe {
   return {
     adapter: "backbone-adapter-ts",

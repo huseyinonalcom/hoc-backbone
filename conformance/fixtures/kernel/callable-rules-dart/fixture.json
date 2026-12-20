@@ -1,5 +1,4 @@
 {
   "id": "callable-rules-dart",
-  "spec": "§7.5, §7.2 R4, §10.3, §13.3",
-  "note": "Dart defines no tracked types. The same anonymous caller of restricted sits in an exported primitive function and in an unexported helper. only-public allows the exported caller; ban-callers rejects every caller."
+  "note": "The same anonymous caller of restricted sits in an exported primitive function and in an unexported helper. only-public allows the exported caller; ban-callers rejects every caller."
 }

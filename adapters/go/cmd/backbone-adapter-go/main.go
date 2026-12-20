@@ -1,4 +1,4 @@
-// Command backbone-adapter-go is the Go language adapter (§6.4–§6.5).
+// Command backbone-adapter-go is the Go language adapter.
 // It is a thin NDJSON shell over adapters/go/harvest, which does the
 // real harvesting with go/packages, go/ast, and go/types.
 package main
@@ -10,8 +10,11 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/huseyinonalcom/hoc-backbone/adapters/go/internal/protocol"
+	"github.com/huseyinonalcom/hoc-backbone/adapters/go/internal/describe"
 	"github.com/huseyinonalcom/hoc-backbone/adapters/go/internal/harvest"
+	"github.com/huseyinonalcom/hoc-backbone/adapters/go/internal/protocol"
+	"github.com/huseyinonalcom/hoc-backbone/adapters/go/internal/records"
+	"github.com/huseyinonalcom/hoc-backbone/adapters/go/internal/signature"
 )
 
 func main() {
@@ -22,7 +25,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 1 && args[0] == "--describe" {
 		enc := json.NewEncoder(stdout)
 		enc.SetEscapeHTML(false)
-		if err := enc.Encode(harvest.Describe()); err != nil {
+		if err := enc.Encode(describe.Describe()); err != nil {
 			fmt.Fprintf(stderr, "backbone-adapter-go: %s\n", err.Error())
 			return 1
 		}
@@ -53,7 +56,7 @@ func runSignatureAt(stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	enc := json.NewEncoder(stdout)
 	enc.SetEscapeHTML(false)
-	if err := enc.Encode(harvest.SignatureAt(req)); err != nil {
+	if err := enc.Encode(signature.At(req)); err != nil {
 		fmt.Fprintf(stderr, "backbone-adapter-go: %s\n", err.Error())
 		return 1
 	}
@@ -114,7 +117,7 @@ func runHarvest(stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	enc := json.NewEncoder(stdout)
 	enc.SetEscapeHTML(false)
-	for _, rec := range res.Records() {
+	for _, rec := range records.Of(res) {
 		if err := enc.Encode(encodeRecord(rec)); err != nil {
 			fmt.Fprintf(stderr, "backbone-adapter-go: write failed: %s\n", err.Error())
 			return 1
@@ -125,8 +128,7 @@ func runHarvest(stdin io.Reader, stdout, stderr io.Writer) int {
 
 // encodeRecord renders one NDJSON record as a map so required wire
 // fields survive omitempty (generated:false, end files:0, empty
-// arrays), and file-record imports drop their kernel-side file field
-// (§6.5 imports are §11.8 except file).
+// arrays), and file-record imports drop their kernel-side file field.
 func encodeRecord(rec protocol.HarvestRecord) map[string]any {
 	m := map[string]any{"record": rec.Record}
 	switch rec.Record {

@@ -2,6 +2,7 @@ import { spawn } from "child_process";
 import * as crypto from "crypto";
 import * as fs from "fs";
 import * as path from "path";
+import { withBuildLock } from "./buildLock";
 import { storageServerPath } from "./serverPath";
 
 /**
@@ -12,7 +13,7 @@ import { storageServerPath } from "./serverPath";
  * payload there, lazily per language present in the workspace:
  *
  *   <storage>/backbone/
- *     backbone[.exe]            copied from the bundled kernel
+ *     backbone-server[.exe]     copied from the bundled server
  *     adapter-bridge[.exe]       copied from the bundled bridge
  *     adapters/go/   backbone-adapter-go[.exe] (go build)
  *     adapters/ts/   dist/ + node_modules (tsc build)
@@ -127,7 +128,7 @@ function quoteToken(token: string): string {
 }
 
 /** Default runner: direct spawn, with a shell only for .bat/.cmd shims on Windows. */
-export const defaultRunner: ProcessRunner = (exe, args, opts) =>
+const defaultRunner: ProcessRunner = (exe, args, opts) =>
   new Promise<ProcessResult>((resolve, reject) => {
     const useShell = /\.(bat|cmd)$/i.test(exe);
     const child = useShell
@@ -304,9 +305,16 @@ function readMarker(markerPath: string): BuildMarker | undefined {
  * kernel path plus one result per adapter language. Throws only when
  * the bundled kernel/bridge binaries or the packaged sources are
  * missing (a broken extension install); per-adapter failures are
- * reported in the results.
+ * reported in the results. Windows sharing the storage build one at a
+ * time.
  */
 export async function ensureServerTree(
+  opts: EnsureServerTreeOptions
+): Promise<{ serverPath: string; results: AdapterBuildResult[] }> {
+  return withBuildLock(opts.storagePath, () => assemble(opts), opts.log);
+}
+
+async function assemble(
   opts: EnsureServerTreeOptions
 ): Promise<{ serverPath: string; results: AdapterBuildResult[] }> {
   const { platform, arch, version } = opts;
@@ -361,12 +369,12 @@ export async function ensureServerTree(
   // previously assembled kernel. A copy that fails because a
   // server from another window is running the destination keeps
   // the stale binary for this activation and logs a warning.
-  const kernelSrc = path.join(bundledDir, `backbone${ext}`);
+  const kernelSrc = path.join(bundledDir, `backbone-server${ext}`);
   const bridgeSrc = path.join(bundledDir, `adapter-bridge${ext}`);
   if (!fs.existsSync(kernelSrc) || !fs.existsSync(bridgeSrc)) {
     throw new Error(
       `bundled server binaries not found under ${bundledDir} ` +
-        `(expected backbone${ext} and adapter-bridge${ext}); the extension install is incomplete`
+        `(expected backbone-server${ext} and adapter-bridge${ext}); the extension install is incomplete`
     );
   }
   fs.mkdirSync(serverRoot, { recursive: true });
@@ -390,7 +398,7 @@ export async function ensureServerTree(
   // primary name refreshes again on a later activation.
   let launchKernelPath = kernelDest;
   if (kernelOutcome === "failed") {
-    const nextPath = path.join(serverRoot, `backbone-next${ext}`);
+    const nextPath = path.join(serverRoot, `backbone-server-next${ext}`);
     if (refreshBundledBinary(kernelSrc, nextPath, "kernel (next)", log) !== "failed") {
       chmodExecutable(nextPath, platform);
       launchKernelPath = nextPath;
@@ -584,6 +592,10 @@ export async function ensureServerTree(
 
   for (const lang of ADAPTER_LANGS) {
     if (!opts.needed[lang]) {
+      const kept = prev?.results[lang];
+      if (kept) {
+        markerResults[lang] = kept;
+      }
       record({ lang, status: "not-needed" });
       continue;
     }

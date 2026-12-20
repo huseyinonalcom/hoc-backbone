@@ -2,6 +2,10 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 
+import { compareNewest } from "./compareNewest";
+import { executableNames } from "./executableNames";
+import { expandGlobDir } from "./expandGlobDir";
+
 /**
  * Toolchain discovery for on-client adapter builds. Pure (no vscode
  * import) so it is unit-testable: settings path first, then the
@@ -39,68 +43,6 @@ export interface FindToolchainOptions {
   commonDirs?: string[];
 }
 
-export function executableNames(kind: ToolchainKind, platform: string): string[] {
-  if (platform === "win32") {
-    if (kind === "dart") {
-      return ["dart.exe", "dart.bat", "dart.cmd"];
-    }
-    return [`${kind}.exe`];
-  }
-  return [kind];
-}
-
-/**
- * The version encoded in a candidate path: the deepest path
- * segment shaped like an optional-`v` semver (Volta image dirs,
- * nvm `vX.Y.Z` dirs, FVM version dirs). Null when no segment
- * parses, which sorts below every versioned candidate.
- */
-interface VersionSegment {
-  key: number[];
-  prerelease: boolean;
-}
-
-function versionSegmentOf(p: string): VersionSegment | null {
-  const segments = p.split(/[\\/]/);
-  for (let i = segments.length - 1; i >= 0; i--) {
-    const m = /^v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/.exec(segments[i]);
-    if (m) {
-      return {
-        key: [Number(m[1]), Number(m[2]), Number(m[3])],
-        prerelease: segments[i].includes("-"),
-      };
-    }
-  }
-  return null;
-}
-
-export function versionKey(p: string): number[] | null {
-  const seg = versionSegmentOf(p);
-  return seg ? seg.key : null;
-}
-
-/**
- * Newest first: numeric semver comparison, then lexical fallback.
- * Prerelease segments (27.0.0-alpha nightlies managers may hold)
- * rank below every stable, so the newest stable wins.
- */
-export function compareNewest(a: string, b: string): number {
-  const va = versionSegmentOf(a);
-  const vb = versionSegmentOf(b);
-  if (va && vb) {
-    if (va.prerelease !== vb.prerelease) {
-      return va.prerelease ? 1 : -1;
-    }
-    for (let i = 0; i < 3; i++) {
-      if (va.key[i] !== vb.key[i]) {
-        return vb.key[i] - va.key[i];
-      }
-    }
-  } else if (va || vb) {
-    return va ? -1 : 1;
-  }
-  return b > a ? 1 : b < a ? -1 : 0;
-}
 
 function isFile(p: string): boolean {
   try {
@@ -110,44 +52,6 @@ function isFile(p: string): boolean {
   }
 }
 
-/** Expand a path whose segments may contain "*" against the filesystem. */
-export function expandGlobDir(pattern: string): string[] {
-  const { root } = path.parse(pattern);
-  const segments = pattern
-    .slice(root.length)
-    .split(path.sep)
-    .filter((s) => s !== "");
-  let current: string[] = [root === "" ? "." : root];
-  for (const segment of segments) {
-    const next: string[] = [];
-    if (segment.includes("*")) {
-      const rx = new RegExp(
-        "^" + segment.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$"
-      );
-      for (const base of current) {
-        let entries: string[] = [];
-        try {
-          entries = fs.readdirSync(base);
-        } catch {
-          entries = [];
-        }
-        // Newest version first (nvm version dirs, fvm versions):
-        // numeric semver, so 24.12.0 beats 24.9.0.
-        for (const entry of entries
-          .filter((e) => rx.test(e))
-          .sort((x, y) => compareNewest(x, y))) {
-          next.push(path.join(base, entry));
-        }
-      }
-    } else {
-      for (const base of current) {
-        next.push(path.join(base, segment));
-      }
-    }
-    current = next;
-  }
-  return current;
-}
 
 function voltaHomeOf(
   platform: string,

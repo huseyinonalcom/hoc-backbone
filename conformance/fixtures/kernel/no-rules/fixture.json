@@ -1,5 +1,4 @@
 {
   "id": "no-rules-no-results",
-  "spec": "§24 recommended example, verbatim",
-  "note": "Config declares a tracked type but no directories and no rules: nothing is scanned, no results, exit 0. Deviation from the §24 verbatim example: the leaf key is Feature, not feature, because §5.1 requires leaf names to match ^[A-Z][A-Za-z0-9]*$ (spec inconsistency flagged for decision)."
+  "note": "Config declares a tracked type but no directories and no rules: nothing is scanned, no results, exit 0. Leaf names must match ^[A-Z][A-Za-z0-9]*$, so the leaf key is Feature."
 }

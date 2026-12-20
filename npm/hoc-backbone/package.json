@@ -1,0 +1,22 @@
+{
+  "name": "hoc-backbone",
+  "version": "0.0.2",
+  "private": true,
+  "description": "Types for HOC Backbone's backbone.config.mts.",
+  "type": "module",
+  "files": [
+    "dist",
+    "schema"
+  ],
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  }
+}

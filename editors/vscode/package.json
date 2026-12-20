@@ -2,12 +2,16 @@
   "name": "backbone",
   "displayName": "Backbone",
   "description": "Structural analysis for Go, TypeScript, and Dart repositories, powered by the Backbone language server.",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "publisher": "huseyinonalcom",
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "https://github.com/huseyinonalcom/hoc-backbone.git"
+  },
+  "homepage": "https://github.com/huseyinonalcom/hoc-backbone#readme",
+  "bugs": {
+    "url": "https://github.com/huseyinonalcom/hoc-backbone/issues"
   },
   "icon": "icon.png",
   "engines": {
@@ -21,7 +25,8 @@
     "lsp",
     "static-analysis",
     "go",
-    "typescript"
+    "typescript",
+    "dart"
   ],
   "activationEvents": [
     "workspaceContains:**/backbone.config.mts"
@@ -34,22 +39,22 @@
         "backbone.serverPath": {
           "type": "string",
           "default": "",
-          "description": "Path to the backbone server binary. Empty builds the adapters on this machine and uses the assembled server in the extension storage."
+          "description": "Path to a backbone-server binary to run instead of the bundled one. Setting it skips the on-machine adapter builds. Empty builds the adapters on this machine and uses the assembled server in the extension storage."
         },
         "backbone.toolchain.go": {
           "type": "string",
           "default": "",
-          "description": "Path to the Go executable used to build the Go adapter on this machine. Leave empty to auto-detect (a wizard prompts when it cannot be found)."
+          "description": "Path to the Go executable. It builds the Go adapter, and its directory is put first on the language server's PATH so harvests use the same Go. Leave empty to auto-detect (a wizard prompts when it cannot be found)."
         },
         "backbone.toolchain.node": {
           "type": "string",
           "default": "",
-          "description": "Path to the Node.js executable used to build (and run) the TypeScript adapter on this machine. Leave empty to auto-detect (a wizard prompts when it cannot be found)."
+          "description": "Path to the Node.js executable. It builds the TypeScript adapter, and its directory is put first on the language server's PATH so harvests run the adapter with the same Node.js. Leave empty to auto-detect (a wizard prompts when it cannot be found)."
         },
         "backbone.toolchain.dart": {
           "type": "string",
           "default": "",
-          "description": "Path to the Dart executable used to build the Dart adapter on this machine. Leave empty to auto-detect (a wizard prompts when it cannot be found)."
+          "description": "Path to the Dart executable. It builds the Dart adapter, and its directory is put first on the language server's PATH for the source fallback. Leave empty to auto-detect (a wizard prompts when it cannot be found)."
         },
         "backbone.trace.server": {
           "type": "string",

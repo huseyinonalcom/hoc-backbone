@@ -1,3 +1,0 @@
-{
-  "note": "Pending. A config without rules gives no rule results, even over cycles, orphans, or stale outputs (\u00a724)."
-}

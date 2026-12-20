@@ -1,120 +1,29 @@
 /**
- * TypeScript harvest (§6.5) on the pinned TypeScript 7.1.1-rc
+ * TypeScript harvest on the pinned TypeScript 7.1.1-rc
  * programmatic API (typescript/sync spawn transport, plain paths).
- * Programs follow §6.6: root tsconfig (fixed discovery) with
+ * Programs follow root tsconfig (fixed discovery) with
  * depth-first project references, then one fallback program.
  */
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
-import { createRequire } from "node:module";
 import * as path from "node:path";
-import { pathToFileURL } from "node:url";
 import type {
   AdapterDecl,
   AdapterReference,
   DiagnosticRecord,
+  Field,
   HarvestRecord,
   HarvestRequest,
   Range,
-  SignatureRecord,
-  SignatureRequest,
 } from "./protocol.js";
 import type { TsSettings } from "./settings.js";
-
-let tsApiCtor: any = null;
-const K: Record<string, number> = {};
-let tsLoadPromise: Promise<void> | null = null;
-
-/**
- * Loads the pinned typescript runtime. Normal builds resolve the
- * typescript subpaths from node_modules; bundled binaries (SEA/Bun)
- * cannot resolve bare specifiers from their snapshot, so they fall
- * back to the vendored typescript package beside the executable.
- */
-export function loadTypescript(): Promise<void> {
-  tsLoadPromise ??= (async () => {
-    let syncMod: any;
-    let astMod: any;
-    try {
-      // @ts-ignore - RC subpath types are shimmed in shims.d.ts
-      syncMod = await import("typescript/sync");
-      // @ts-ignore - RC subpath types are shimmed in shims.d.ts
-      astMod = await import("typescript/ast");
-    } catch {
-      const base = path.join(path.dirname(process.execPath), "node_modules", "typescript");
-      try {
-        syncMod = await import(pathToFileURL(path.join(base, "dist", "api", "sync", "api.js")).href);
-        astMod = await import(pathToFileURL(path.join(base, "dist", "ast", "index.js")).href);
-      } catch {
-        // CJS bundles transform dynamic import() into require(), which
-        // cannot load file URLs; require(esm) on the absolute path can.
-        const require2 = createRequire(process.execPath);
-        syncMod = require2(path.join(base, "dist", "api", "sync", "api.js"));
-        astMod = require2(path.join(base, "dist", "ast", "index.js"));
-      }
-    }
-    tsApiCtor = syncMod.API;
-    Object.assign(K, astMod.SyntaxKind);
-    for (const v of [
-      K.TypeReference, K.TypeLiteral, K.ArrayType, K.TupleType, K.UnionType,
-      K.IntersectionType, K.ParenthesizedType, K.FunctionType, K.ConstructorType,
-      K.TypeOperator, K.IndexedAccessType, K.ConditionalType, K.InferType,
-      K.MappedType, K.TemplateLiteralType, K.LiteralType, K.TypeQuery,
-      K.ThisType, K.TypePredicate, K.TypeParameterDeclaration,
-    ]) {
-      if (v !== undefined) TYPE_KINDS.add(v);
-    }
-    for (const v of [
-      K.ArrowFunction, K.FunctionExpression, K.MethodDeclaration,
-      K.GetAccessor, K.SetAccessor, K.ConstructorDeclaration, K.FunctionDeclaration,
-    ]) {
-      if (v !== undefined) FUNCTION_LIKE_KINDS.add(v);
-    }
-  })();
-  return tsLoadPromise;
-}
-const FALLBACK_OPTIONS = {
-  strict: true,
-  target: 99, // ESNext-ish numeric enum accepted by the RC raw options
-  module: 99,
-  moduleResolution: 100, // Bundler
-  jsx: 1, // Preserve
-  allowJs: false,
-  skipLibCheck: true,
-};
-
-type Node = any;
-
-interface DeclWork {
-  node: Node;
-  sf: Node;
-  rel: string;
-  name: string;
-  primitive: string;
-  exported: boolean;
-  range: Range;
-  member?: true;
-  container?: string;
-  component?: true;
-  trackedIndex: number;
-  trackedCall?: Node;
-  init?: Node;
-  id: string;
-}
-
-interface FileWork {
-  rel: string;
-  abs: string;
-  sf: Node;
-  program: any;
-  checker: any;
-  decls: DeclWork[];
-  nameNodes: Set<Node>;
-}
-
-function toPosix(p: string): string {
-  return p.split(path.sep).join("/").split("\\").join("/");
-}
+import { rangeOf } from "./rangeOf.js";
+import { sourceFileFor } from "./sourceFileFor.js";
+import { syntacticDiagnostics } from "./syntacticDiagnostics.js";
+import { toPosix } from "./toPosix.js";
+import { FALLBACK_OPTIONS, FUNCTION_LIKE_KINDS, K, loadTypescript, runtime, TYPE_KINDS, type Node } from "./tsRuntime.js";
+import { typeNameOf } from "./typeNameOf.js";
+import type { DeclWork, FileWork } from "./work.js";
 
 function sha256(bytes: Buffer | string): string {
   return "sha256:" + createHash("sha256").update(bytes).digest("hex");
@@ -153,24 +62,6 @@ function repoRel(root: string, abs: string): string {
   return toPosix(rel);
 }
 
-function codePointColumn(lineText: string, utf16Col: number): number {
-  return [...lineText.slice(0, utf16Col)].length + 1;
-}
-
-function positionOf(sf: Node, pos: number): [number, number] {
-  const lc = sf.getLineAndCharacterOfPosition(pos);
-  const lineStart = sf.getPositionOfLineAndCharacter(lc.line, 0);
-  const nl = sf.text.indexOf("\n", lineStart);
-  const lineEnd = nl < 0 ? sf.text.length : nl;
-  const lineText = sf.text.slice(lineStart, lineEnd);
-  return [lc.line + 1, codePointColumn(lineText, lc.character)];
-}
-
-function rangeOf(sf: Node, node: Node, start?: number, end?: number): Range {
-  const s = start ?? node.getStart();
-  const e = end ?? node.end;
-  return { start: positionOf(sf, s), end: positionOf(sf, e) };
-}
 
 function sourceText(sf: Node, node: Node): string {
   const raw = sf.text.slice(node.getStart(), node.end);
@@ -241,7 +132,7 @@ function discoverConfigs(api: any, root: string): { configs: { path: string; fil
     seen.add(norm);
     order.push(norm);
   };
-  // Depth-first: root first, then references in declaration order (§6.6
+  // Depth-first: root first, then references in declaration order
   // says references are appended after the tsconfig). Collect all, then
   // expand references discovered while parsing.
   visit(rootConfig);
@@ -281,6 +172,56 @@ function discoverConfigs(api: any, root: string): { configs: { path: string; fil
     };
   });
   return { configs, diags };
+}
+
+// nearestConfigs finds, for scope files no root-discovered program
+// claims, the nearest tsconfig.json between the file's directory and
+// the repo root, so a repository with several TypeScript projects
+// compiles each one with its own options. Configs come back sorted
+// by path, each with the scope files it is nearest to.
+function nearestConfigs(api: any, root: string, unclaimed: string[], known: Set<string>, diags: DiagnosticRecord[]): { path: string; fileNames: string[]; options: any; refs: string[]; members: string[] }[] {
+  const rootAbs = path.resolve(root);
+  const byDir = new Map<string, string | null>();
+  const nearest = (dir: string): string | null => {
+    const cached = byDir.get(dir);
+    if (cached !== undefined) return cached;
+    let found: string | null = null;
+    const cfg = path.join(dir, "tsconfig.json");
+    if (fs.existsSync(cfg)) {
+      found = cfg;
+    } else {
+      const parent = path.dirname(dir);
+      if (dir !== rootAbs && parent !== dir && parent.startsWith(rootAbs)) found = nearest(parent);
+    }
+    byDir.set(dir, found);
+    return found;
+  };
+  const members = new Map<string, string[]>();
+  for (const rel of unclaimed) {
+    const cfg = nearest(path.dirname(path.resolve(root, rel)));
+    if (cfg === null || known.has(cfg)) continue;
+    const list = members.get(cfg) ?? [];
+    list.push(rel);
+    members.set(cfg, list);
+  }
+  const out: { path: string; fileNames: string[]; options: any; refs: string[]; members: string[] }[] = [];
+  for (const cfg of [...members.keys()].sort()) {
+    let parsed: any;
+    try {
+      parsed = api.parseConfigFile(cfg);
+    } catch (e) {
+      diags.push({ record: "diagnostic", id: "backbone/ts/tsconfig", detail: String((e as Error)?.message ?? e) });
+      continue;
+    }
+    out.push({
+      path: cfg,
+      fileNames: (parsed?.fileNames ?? []) as string[],
+      options: parsed?.options ?? parsed?.compilerOptions ?? {},
+      refs: [],
+      members: members.get(cfg)!,
+    });
+  }
+  return out;
 }
 
 function createProgramWork(api: any, root: string, cfg: { path: string; fileNames: string[]; options: any } | null, members: string[], overlays?: Map<string, string>): ProgramWork {
@@ -323,13 +264,6 @@ function createProgramWork(api: any, root: string, cfg: { path: string; fileName
   };
 }
 
-function sourceFileFor(program: any, root: string, rel: string): Node | undefined {
-  const abs = toPosix(path.join(root, rel));
-  const names: string[] = program.getSourceFileNames?.() ?? [];
-  const found = names.find((n) => toPosix(path.resolve(String(n))) === toPosix(path.resolve(abs)));
-  if (!found) return undefined;
-  return program.getSourceFile(found);
-}
 
 function returnTypeName(checker: any, call: Node): string | undefined {
   if (!checker) return undefined;
@@ -342,27 +276,6 @@ function returnTypeName(checker: any, call: Node): string | undefined {
   }
 }
 
-/** Renders a checker type as a bare tracked signature name. */
-function typeNameOf(checker: any, t: any): string | undefined {
-  try {
-    const viaString = checker.typeToString?.(t);
-    if (typeof viaString === "string" && viaString) {
-      const lt = viaString.indexOf("<");
-      const name = (lt >= 0 ? viaString.slice(0, lt) : viaString).trim();
-      // Reject anonymous/structural renderings.
-      if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name)) return name;
-    }
-    const sym = typeof t.getSymbol === "function" ? t.getSymbol() : t.symbol;
-    if (sym?.name) return sym.name;
-    const alias = typeof t.getAliasSymbol === "function" ? t.getAliasSymbol() : t.aliasSymbol;
-    if (alias?.name) return alias.name;
-    const target = typeof t.getTarget === "function" ? t.getTarget() : t.target;
-    const tsym = typeof target?.getSymbol === "function" ? target.getSymbol() : target?.symbol;
-    return tsym?.name ?? undefined;
-  } catch {
-    return undefined;
-  }
-}
 
 function trackedIndexFor(settings: TsSettings, checker: any, call: Node): number {
   const tracked = settings.trackedTypes ?? [];
@@ -372,93 +285,6 @@ function trackedIndexFor(settings: TsSettings, checker: any, call: Node): number
   return tracked.findIndex((t) => t.signature === name);
 }
 
-/** Line start offsets (UTF-16 units, as in sf.text) for text. */
-function computeLineStarts(text: string): number[] {
-  const starts = [0];
-  for (let i = 0; i < text.length; i++) {
-    if (text[i] === "\n") starts.push(i + 1);
-  }
-  return starts;
-}
-
-/** UTF-16 length of the first n code points of s. */
-function utf16PrefixLength(s: string, n: number): number {
-  let units = 0;
-  let count = 0;
-  for (const ch of s) {
-    if (count >= n) break;
-    units += ch.codePointAt(0)! > 0xffff ? 2 : 1;
-    count++;
-  }
-  return units;
-}
-
-/** Ancestor path of the deepest node containing offset. */
-function pathAt(node: any, offset: number): any[] {
-  if (!node || node.pos > offset || offset > node.end) return [];
-  let kids: any[] = [];
-  if (typeof node.getChildren === "function") {
-    kids = node.getChildren();
-  } else if (typeof node.forEachChild === "function") {
-    node.forEachChild((c: any) => {
-      kids.push(c);
-    });
-  }
-  for (const c of kids) {
-    const p = pathAt(c, offset);
-    if (p.length > 0) return [node, ...p];
-  }
-  return [node];
-}
-
-/**
- * Resolves the tracked signature (§7.5) of the function at the
- * request position: its (inferred or declared) return type name,
- * rendered exactly as trackedIndexFor compares it. Programs are
- * built from disk; with an editor overlay the offset maps
- * approximately. Resolution failures come back in Error.
- */
-export async function signatureAt(api: any, root: string, req: SignatureRequest): Promise<SignatureRecord> {
-  const fail = (error: string): SignatureRecord => ({ error });
-  const absPath = path.isAbsolute(req.path) ? path.resolve(req.path) : path.resolve(root, req.path);
-  let program: any;
-  try {
-    program = api.createProgram([toPosix(absPath)], FALLBACK_OPTIONS);
-  } catch (e) {
-    return fail(`cannot create program: ${(e as Error)?.message ?? e}`);
-  }
-  const checker = program.getProject?.()?.checker ?? program.checker ?? null;
-  if (!checker) return fail("typescript checker unavailable");
-  const names: string[] = program.getSourceFileNames?.() ?? [];
-  const found = names.find((n: string) => toPosix(path.resolve(String(n))) === toPosix(absPath));
-  const sf = found ? program.getSourceFile(found) : undefined;
-  if (!sf) return fail(`no TypeScript source file for ${req.path}`);
-  const text: string = req.text ? req.text : sf.text;
-  const starts = computeLineStarts(text);
-  if (req.line < 1 || req.line > starts.length) return fail(`line ${req.line} is out of range`);
-  const lineStart = starts[req.line - 1];
-  const lineEnd = req.line < starts.length ? starts[req.line] : text.length;
-  const lineText = text.slice(lineStart, lineEnd).replace(/\r?\n$/, "").replace(/\r$/, "");
-  const offset = lineStart + utf16PrefixLength(lineText, Math.max(0, req.column - 1));
-  const p = pathAt(sf, offset);
-  let fn: any = undefined;
-  for (let i = p.length - 1; i >= 0; i--) {
-    if (p[i].kind === K.ConstructorDeclaration) {
-      return fail("constructors have no return type to track");
-    }
-    if (FUNCTION_LIKE_KINDS.has(p[i].kind)) {
-      fn = p[i];
-      break;
-    }
-  }
-  if (!fn) return fail("no function declaration at this position");
-  const sig = checker.getSignatureFromDeclaration?.(fn);
-  if (!sig) return fail("cannot resolve the signature of this function");
-  const ret = checker.getReturnTypeOfSignature?.(sig);
-  const name = ret ? typeNameOf(checker, ret) : undefined;
-  if (!name) return fail("return type is not a named type");
-  return { signature: name };
-}
 
 function isJSXExpr(node: Node): boolean {
   const n = unwrap(node);
@@ -503,7 +329,7 @@ function bindingNames(nameNode: Node, out: { name: string; node: Node }[]): void
 
 function collectNameNodes(node: Node, into: Set<Node>): void {
   // Only the declaration's own name identifier is not an occurrence
-  // (§10.4) — other identifier children (e.g. a bare-identifier
+  // — other identifier children (e.g. a bare-identifier
   // initializer) are value positions and must be visited.
   const namedKinds = [
     K.FunctionDeclaration, K.ClassDeclaration, K.InterfaceDeclaration,
@@ -547,7 +373,7 @@ function classifyBinding(init: Node | undefined, checker: any, settings: TsSetti
   return { primitive: "var", trackedIndex: -1 };
 }
 
-// §8.2 key escaping: source keys starting with $ gain one more $.
+// Key escaping: source keys starting with $ gain one more $.
 function storedKey(key: string): string {
   return key.startsWith("$") ? "$" + key : key;
 }
@@ -582,7 +408,7 @@ function pass1File(fw: FileWork, settings: TsSettings, isDts: boolean, root: str
   const fnGroups = new Map<string, DeclWork>();
 
   const push = (d: Omit<DeclWork, "id">) => {
-    // §9.1: names are unique within a file across all categories
+    // Names are unique within a file across all categories
     // (declaration merging, getter/setter pairs); the k-th equal
     // name gets @k. Function overloads merge before push.
     let name = d.name;
@@ -599,7 +425,7 @@ function pass1File(fw: FileWork, settings: TsSettings, isDts: boolean, root: str
     return work;
   };
 
-  // §11.8 import resolution: repo path, outside: path, or the
+  // Import resolution: repo path, outside: path, or the
   // external package name for paths below node_modules (a linked
   // workspace package resolves to its real repo path instead).
   const resolveImport = (specNode: Node | undefined, spec: string): { resolved?: string; external?: string } => {
@@ -645,7 +471,13 @@ function pass1File(fw: FileWork, settings: TsSettings, isDts: boolean, root: str
     else if (r.external) imp.external = r.external;
     else if (isBareSpecifier(spec)) {
       imp.external = packageNameOf(spec);
-      imp.unresolved = true;
+      // Ambient modules (`declare module "fs"` in @types/node) have
+      // no resolved file but do resolve to a module symbol.
+      let ambient = false;
+      try {
+        ambient = specNode !== undefined && fw.checker?.getSymbolAtLocation?.(specNode) !== undefined;
+      } catch { /* unresolved */ }
+      if (!ambient) imp.unresolved = true;
     } else {
       imp.unresolved = true;
     }
@@ -679,7 +511,7 @@ function pass1File(fw: FileWork, settings: TsSettings, isDts: boolean, root: str
         const isRequire = rhs?.kind === K.ExternalModuleReference;
         const spec = isRequire ? (rhs.expression?.text ?? "") : sourceText(sf, rhs ?? st);
         push({ node: st, sf, rel: fw.rel, name: `import:${spec}`, primitive: "import", exported: false, range: stRange, trackedIndex: -1 });
-        // §11.8: import x = require() is an import; import x = A.B is not.
+        // Import x = require() is an import; import x = A.B is not.
         if (isRequire) {
           imports.push(finishImport({ range: stRange, specifier: spec }, rhs.expression, spec));
         }
@@ -703,11 +535,11 @@ function pass1File(fw: FileWork, settings: TsSettings, isDts: boolean, root: str
       }
       case K.ExportAssignment: {
         if (st.isExportEquals) {
-          // §9.2/§7.3: export = e is the export= const declaration.
+          // Export = e is the export= const declaration.
           push({ node: st, sf, rel: fw.rel, name: "export=", primitive: "const", exported: true, range: stRange, trackedIndex: -1, init: st.expression });
         } else {
-          // Anonymous export default: name default (§9.2), category
-          // by value (§7.3/§8.4: a constructor call is a node).
+          // Anonymous export default: name default, category
+          // by value.
           const cls = classifyBinding(st.expression, fw.checker, settings);
           push({
             node: st, sf, rel: fw.rel, name: "default",
@@ -773,7 +605,7 @@ function pass1File(fw: FileWork, settings: TsSettings, isDts: boolean, root: str
             cur = cur.body;
           }
           name = parts.join(".");
-          // Namespace containing only types is a type (§7.3).
+          // Namespace containing only types is a type.
           prim = "type";
           const scan = (n: Node) => {
             n.forEachChild?.((c: Node) => {
@@ -831,7 +663,7 @@ function pass1File(fw: FileWork, settings: TsSettings, isDts: boolean, root: str
       }
       default: {
         if (isDts) break;
-        // export default <expression> is a const declaration (§7.3);
+        // export default <expression> is a const declaration;
         // anything else is a statement declaration.
         const isDefaultExport = exported && hasModifier(st, K.DefaultKeyword);
         statementOrdinal++;
@@ -883,7 +715,7 @@ function symbolDeclId(ctx: HarvestCtx, fw: FileWork, node: Node): string | undef
         // A module symbol's SourceFile declaration starts at offset
         // 0 and would collide with the file's first declaration.
         // Import/export binding nodes are never the target: module
-        // bindings resolve through the aliased candidate only (§10.4).
+        // bindings resolve through the aliased candidate only.
         if (
           d.kind === K.SourceFile ||
           d.kind === K.ImportSpecifier || d.kind === K.ImportClause ||
@@ -896,7 +728,7 @@ function symbolDeclId(ctx: HarvestCtx, fw: FileWork, node: Node): string | undef
         if (rel.startsWith("/") || rel.includes(":")) continue;
         const id = ctx.declByPos.get(`${rel}|${d.getStart()}`);
         if (id) return id;
-        // §10.4 rule 2: a plain identifier (not a property name)
+        // Rule 2: a plain identifier (not a property name)
         // resolving to a member declared nested inside a top-level
         // declaration or member (no function body between) targets
         // the enclosing decl.
@@ -912,7 +744,7 @@ function symbolDeclId(ctx: HarvestCtx, fw: FileWork, node: Node): string | undef
 
 // climbToTopDecl walks from a nested declaration node to the
 // innermost registered top-level declaration containing it,
-// stopping at any function boundary (§10.4 rule 2).
+// stopping at any function boundary.
 function climbToTopDecl(ctx: HarvestCtx, rel: string, d: Node): string | undefined {
   const FUNCTION_LIKE = new Set<number>([
     K.FunctionDeclaration, K.FunctionExpression, K.ArrowFunction,
@@ -927,6 +759,41 @@ function climbToTopDecl(ctx: HarvestCtx, rel: string, d: Node): string | undefin
     cur = cur.parent;
   }
   return undefined;
+}
+
+// typeFields lists the property signatures of an interface or of a
+// type alias to a type literal, in source order. Computed
+// keys and method signatures are not fields.
+function typeFields(sf: Node, node: Node): Field[] {
+  let members: Node[] | undefined;
+  if (node.kind === K.InterfaceDeclaration) members = node.members;
+  else if (node.kind === K.TypeAliasDeclaration && node.type?.kind === K.TypeLiteral) members = node.type.members;
+  const out: Field[] = [];
+  for (const m of members ?? []) {
+    if (m.kind !== K.PropertySignature) continue;
+    const nm = m.name;
+    let name: string | undefined;
+    if (nm?.kind === K.Identifier || nm?.kind === K.StringLiteral || nm?.kind === K.NumericLiteral) name = nm.text;
+    if (name === undefined) continue;
+    const f: Field = { name, type: m.type ? exprText(sf, m.type).text : "" };
+    if ((m.postfixToken ?? m.questionToken)?.kind === K.QuestionToken) f.optional = true;
+    out.push(f);
+  }
+  return out;
+}
+
+// typeArgsOf builds the typeArgs of a call or new expression:
+// a ref $expr per explicit type argument whose type name resolves to
+// a declaration, other $expr otherwise.
+function typeArgsOf(ctx: HarvestCtx, fw: FileWork, n: Node): any[] | undefined {
+  const args: Node[] | undefined = n.typeArguments;
+  if (!args || args.length === 0) return undefined;
+  return args.map((a: Node) => {
+    const name = a.kind === K.TypeReference ? a.typeName : undefined;
+    const target = name?.kind === K.QualifiedName ? name.right : name;
+    const ref = target ? symbolDeclId(ctx, fw, target) : undefined;
+    return exprObj(fw.sf, a, ref ? "ref" : "other", ref);
+  });
 }
 
 function exprObj(sf: Node, node: Node, kind: string, ref?: string): any {
@@ -955,7 +822,7 @@ function extractProps(ctx: HarvestCtx, fw: FileWork, node: Node, depth: number, 
     case K.NullKeyword:
       return null;
     case K.PrefixUnaryExpression: {
-      // §8.2: unary minus on a numeric literal is plain; anything
+      // Unary minus on a numeric literal is plain; anything
       // else (including minus on a reference) is not.
       const op = n.operator;
       const operand = unwrap(n.operand);
@@ -1030,8 +897,8 @@ function extractProps(ctx: HarvestCtx, fw: FileWork, node: Node, depth: number, 
     case K.CallExpression: {
       const idx = trackedIndexFor(ctx.settings, fw.checker, n);
       if (idx >= 0) {
-        // §6.5 adapter form: the kernel materializes the nested
-        // node from constructor+props and drops both (§8.4).
+        // Adapter form: the kernel materializes the nested
+        // node from constructor+props and drops both.
         const o: any = exprObj(sf, n, "node");
         o.constructor = { list: "trackedTypes", index: idx };
         const arg = n.arguments?.[0];
@@ -1039,11 +906,17 @@ function extractProps(ctx: HarvestCtx, fw: FileWork, node: Node, depth: number, 
         return o;
       }
       const callee = n.expression?.kind === K.Identifier ? symbolDeclId(ctx, fw, n.expression) : undefined;
-      return exprObj(sf, n, "call", callee);
+      const o = exprObj(sf, n, "call", callee);
+      const typeArgs = typeArgsOf(ctx, fw, n);
+      if (typeArgs) o.typeArgs = typeArgs;
+      return o;
     }
     case K.NewExpression: {
       const callee = n.expression?.kind === K.Identifier ? symbolDeclId(ctx, fw, n.expression) : undefined;
-      return exprObj(sf, n, "new", callee);
+      const o = exprObj(sf, n, "new", callee);
+      const typeArgs = typeArgsOf(ctx, fw, n);
+      if (typeArgs) o.typeArgs = typeArgs;
+      return o;
     }
     case K.TaggedTemplateExpression: {
       const callee = n.tag?.kind === K.Identifier ? symbolDeclId(ctx, fw, n.tag) : undefined;
@@ -1051,7 +924,7 @@ function extractProps(ctx: HarvestCtx, fw: FileWork, node: Node, depth: number, 
     }
     case K.Identifier: {
       if (n.text === "undefined") return exprObj(sf, n, "undefined");
-      // Constant inlining (§8.2): resolve to a const declaration whose
+      // Constant inlining: resolve to a const declaration whose
       // initializer extracts to plain data.
       if (depth < 32) {
         const id = symbolDeclId(ctx, fw, n);
@@ -1089,10 +962,6 @@ interface RefCtx {
   frozen: boolean; // inside a function body within props: path no longer extends
 }
 
-// Type-position subtrees carry no occurrences (§10.4). Populated by
-// loadTypescript once the SyntaxKind enum is available.
-const TYPE_KINDS = new Set<number>();
-const FUNCTION_LIKE_KINDS = new Set<number>();
 
 function collectRefs(ctx: HarvestCtx, fw: FileWork, nameNodes: Set<Node>, decls: DeclWork[]): AdapterReference[] {
   const sf = fw.sf;
@@ -1161,8 +1030,8 @@ function collectRefs(ctx: HarvestCtx, fw: FileWork, nameNodes: Set<Node>, decls:
       const cur: RefCtx = { from: dw.name, nested: null, propsPath: null, frozen: false };
       visitDecorators(node, cur);
       if (dw.trackedCall) {
-        // Occurrences in a tracked decl's props region (§10.3):
-        // the defining callee itself is not an occurrence (§10.4).
+        // Occurrences in a tracked decl's props region:
+        // the defining callee itself is not an occurrence.
         visit(dw.trackedCall, { ...cur, propsPath: [] });
       } else {
         visitInner(node, cur);
@@ -1270,13 +1139,13 @@ function collectRefs(ctx: HarvestCtx, fw: FileWork, nameNodes: Set<Node>, decls:
         return;
       default: {
         if (FUNCTION_LIKE_KINDS.has(node.kind)) {
-          // Function body: the nested path is kept, not extended (§10.3).
+          // Function body: the nested path is kept, not extended.
           node.forEachChild?.((c: Node) => {
             if (c.kind !== K.Decorator) visit(c, { ...rctx, frozen: true });
           });
           return;
         }
-        // Heritage clauses: extends is a value position, implements is not (§10.4).
+        // Heritage clauses: extends is a value position, implements is not.
         for (const h of (node as any).heritageClauses ?? []) {
           if (h.token === K.ImplementsKeyword) continue;
           for (const t of h.types ?? []) visit(t.expression, rctx);
@@ -1302,25 +1171,6 @@ function collectRefs(ctx: HarvestCtx, fw: FileWork, nameNodes: Set<Node>, decls:
   return refs;
 }
 
-function syntacticDiagnostics(fw: FileWork, rel: string): DiagnosticRecord[] {
-  const out: DiagnosticRecord[] = [];
-  let diags: any[] = [];
-  try {
-    diags = fw.program.getSyntacticDiagnostics?.(fw.abs) ?? fw.program.getSyntacticDiagnostics?.(fw.sf) ?? [];
-  } catch {
-    diags = [];
-  }
-  for (const d of diags ?? []) {
-    const code = d.code ?? "";
-    const rec: DiagnosticRecord = { record: "diagnostic", id: code ? `backbone/ts/ts${code}` : "backbone/ts/ts1005", path: rel, syntax: true };
-    if (d.start !== undefined && d.length !== undefined) {
-      rec.range = rangeOf(fw.sf, fw.sf, d.start, d.start + d.length);
-    }
-    rec.detail = typeof d.messageText === "string" ? d.messageText : d.messageText?.messageText ?? "";
-    out.push(rec);
-  }
-  return out;
-}
 
 export async function harvest(req: HarvestRequest): Promise<HarvestRecord[]> {
   await loadTypescript();
@@ -1332,10 +1182,10 @@ export async function harvest(req: HarvestRequest): Promise<HarvestRecord[]> {
     overlays.set(toPosix(path.resolve(root, ov.path)), ov.text);
   }
 
-  const api = new tsApiCtor({ cwd: root });
+  const api = new runtime.apiCtor({ cwd: root });
   const { configs, diags: configDiags } = discoverConfigs(api, root);
 
-  // Assign scope files to first program containing them (§6.6).
+  // Assign scope files to first program containing them.
   const claimed = new Map<string, number>();
   const assignments: string[][] = configs.map(() => []);
   configs.forEach((cfg, i) => {
@@ -1347,6 +1197,19 @@ export async function harvest(req: HarvestRequest): Promise<HarvestRecord[]> {
       }
     }
   });
+  const nested = nearestConfigs(api, root, req.scope.filter((r) => !claimed.has(r)), new Set(configs.map((c) => c.path)), configDiags);
+  for (const cfg of nested) {
+    const i = configs.length;
+    configs.push(cfg);
+    assignments.push([]);
+    const names = new Set(cfg.fileNames.map((f) => repoRel(root, f)));
+    for (const rel of cfg.members) {
+      if (names.has(rel)) {
+        claimed.set(rel, i);
+        assignments[i].push(rel);
+      }
+    }
+  }
   const fallbackMembers = req.scope.filter((r) => !claimed.has(r));
 
   const programs: ProgramWork[] = [];
@@ -1368,7 +1231,7 @@ export async function harvest(req: HarvestRequest): Promise<HarvestRecord[]> {
     const names = (pw.program.getSourceFileNames?.() ?? []) as string[];
     for (const rel of pw.members) {
       const abs = path.join(root, rel);
-      // Overlay buffers (§6.5): parse the buffer text directly and
+      // Overlay buffers: parse the buffer text directly and
       // harvest checker-less (all checker uses are guarded); import
       // resolution still falls back to the disk program. The disk
       // program's AST would otherwise describe stale buffer content.
@@ -1423,6 +1286,8 @@ export async function harvest(req: HarvestRequest): Promise<HarvestRecord[]> {
       if (d.member) out.member = true;
       if (d.container) out.container = d.container;
       if (d.component) out.component = true;
+      const fields = typeFields(st.sf, d.node);
+      if (fields.length > 0) out.fields = fields;
       if (d.trackedIndex >= 0) {
         out.tracked = { list: "trackedTypes", index: d.trackedIndex };
         if (d.trackedCall) {
@@ -1444,12 +1309,12 @@ export async function harvest(req: HarvestRequest): Promise<HarvestRecord[]> {
       imports: st.pass1.imports,
       unsupported: st.pass1.unsupported,
     });
-    // Diagnostics: syntactic + dependency-missing (§6.7).
+    // Diagnostics: syntactic + dependency-missing.
     if (emitSet.has(st.rel)) {
       diagnostics.push(...syntacticDiagnostics(st, st.rel));
       const depSeen = new Set<string>();
       for (const imp of st.pass1.imports) {
-        if (!imp.resolved && imp.specifier && !depSeen.has(imp.specifier)) {
+        if (imp.unresolved && imp.specifier && !depSeen.has(imp.specifier)) {
           depSeen.add(imp.specifier);
           diagnostics.push({
             record: "diagnostic", id: "backbone/harvest/dependency-missing",
@@ -1484,7 +1349,7 @@ export async function harvest(req: HarvestRequest): Promise<HarvestRecord[]> {
     }
   }
 
-  // Packages: one per directory containing scoped files (§6.5).
+  // Packages: one per directory containing scoped files.
   const dirs = new Set<string>();
   for (const rel of req.scope) {
     const d = path.posix.dirname(rel);
@@ -1522,159 +1387,4 @@ export async function harvest(req: HarvestRequest): Promise<HarvestRecord[]> {
   return records;
 }
 
-export function parseFiles(api: any, root: string, files: string[]): any[] {
-  const program = api.createProgram(files.map((f) => toPosix(path.join(root, f))), FALLBACK_OPTIONS);
-  const out: any[] = [];
-  const kindNames = new Map<number, string>();
-  for (const [name, value] of Object.entries(K)) {
-    if (typeof value === "number" && !kindNames.has(value)) kindNames.set(value, name);
-  }
-  // Syntax trees carry the generic ESTree-like shape (type/loc/name/
-  // value/children) plus explicit fields for the shapes the kernel
-  // static evaluator (§4.2) consumes, so it never has to guess child
-  // positions (type annotations, question-dot tokens, and modifiers
-  // also appear as children).
-  const toTree = (node: Node, sf: Node, depth: number): any => {
-    if (!node || depth > 200) return null;
-    const t: any = { type: kindNames.get(node.kind) ?? String(node.kind) };
-    try { t.loc = rangeOf(sf, node); } catch { /* ignore */ }
-    if (node.kind === K.Identifier) t.name = node.text;
-    if (typeof node.text === "string" && (node.kind === K.StringLiteral || node.kind === K.NumericLiteral || node.kind === K.NoSubstitutionTemplateLiteral)) t.value = node.text;
-    const mods: Node[] = node.modifiers ?? [];
-    if (mods.length) {
-      t.isExport = mods.some((m: Node) => m.kind === K.ExportKeyword);
-      t.isDeclare = mods.some((m: Node) => m.kind === K.DeclareKeyword);
-    }
-    const children: any[] = [];
-    node.forEachChild?.((c: Node) => {
-      const ct = toTree(c, sf, depth + 1);
-      if (ct) children.push(ct);
-    });
-    if (children.length) t.children = children;
-    const sub = (n: Node) => (n ? toTree(n, sf, depth + 1) : null);
-    switch (node.kind) {
-      case K.SourceFile:
-        t.statements = children.filter((c: any) => c.type !== "EndOfFile" && c.type !== "EndOfFileToken");
-        break;
-      case K.ImportDeclaration: {
-        t.source = typeof node.moduleSpecifier?.text === "string" ? node.moduleSpecifier.text : null;
-        t.hasClause = !!node.importClause;
-        t.typeOnly = !!node.importClause?.isTypeOnly;
-        t.specifiers = [];
-        const clause = node.importClause;
-        if (clause) {
-          if (clause.name) t.specifiers.push({ local: clause.name.text, imported: "default", kind: "default", typeOnly: false });
-          const nb = clause.namedBindings;
-          if (nb?.kind === K.NamespaceImport) {
-            t.specifiers.push({ local: nb.name.text, imported: "*", kind: "namespace", typeOnly: false });
-          } else if (nb?.elements) {
-            for (const el of nb.elements) {
-              t.specifiers.push({
-                local: el.name.text,
-                imported: el.propertyName?.text ?? el.name.text,
-                kind: "named",
-                typeOnly: !!el.isTypeOnly,
-              });
-            }
-          }
-        }
-        break;
-      }
-      case K.VariableStatement: {
-        const flags = node.declarationList?.flags ?? 0;
-        t.declKind = flags & 2 ? "const" : flags & 1 ? "let" : "var";
-        t.declarations = (node.declarationList?.declarations ?? []).map((d: Node) => ({
-          name: d.name?.kind === K.Identifier ? d.name.text : null,
-          initializer: sub(d.initializer),
-        }));
-        break;
-      }
-      case K.ExportAssignment:
-        t.expression = sub(node.expression);
-        t.isExportEquals = !!node.isExportEquals;
-        break;
-      case K.ExportDeclaration: {
-        t.typeOnly = !!node.isTypeOnly;
-        t.moduleSpecifier = typeof node.moduleSpecifier?.text === "string" ? node.moduleSpecifier.text : null;
-        const clause = node.exportClause;
-        t.isNamespace = !clause || clause.kind === K.NamespaceExport;
-        t.elements = clause?.elements
-          ? clause.elements.map((el: Node) => ({
-              local: el.propertyName?.text ?? el.name.text,
-              exported: el.name.text,
-              typeOnly: !!el.isTypeOnly,
-            }))
-          : null;
-        break;
-      }
-      case K.PropertyAssignment: {
-        const nameNode = node.name;
-        const keyKind = nameNode?.kind === K.ComputedPropertyName ? "computed"
-          : nameNode?.kind === K.StringLiteral ? "string"
-          : nameNode?.kind === K.NumericLiteral ? "number" : "identifier";
-        t.key = { kind: keyKind, value: typeof nameNode?.text === "string" ? nameNode.text : "" };
-        t.initializer = sub(node.initializer);
-        break;
-      }
-      case K.ShorthandPropertyAssignment:
-        t.initializer = sub(node.objectAssignmentInitializer);
-        break;
-      case K.SpreadAssignment:
-      case K.SpreadElement:
-        t.expression = sub(node.expression);
-        break;
-      case K.ObjectLiteralExpression:
-        t.properties = children;
-        break;
-      case K.ArrayLiteralExpression:
-        t.items = (node.elements ?? []).map((el: Node) => (el.kind === K.OmittedExpression ? null : sub(el)));
-        break;
-      case K.PropertyAccessExpression:
-        t.object = sub(node.expression);
-        t.property = typeof node.name?.text === "string" ? node.name.text : "";
-        t.optional = !!node.questionDotToken;
-        break;
-      case K.ElementAccessExpression:
-        t.object = sub(node.expression);
-        t.argument = sub(node.argumentExpression);
-        t.optional = !!node.questionDotToken;
-        break;
-      case K.PrefixUnaryExpression:
-        t.operator = kindNames.get(node.operator) ?? String(node.operator);
-        t.operand = sub(node.operand);
-        break;
-      case K.BinaryExpression:
-        t.operator = kindNames.get(node.operatorToken?.kind) ?? "";
-        break;
-      case K.ParenthesizedExpression:
-      case K.AsExpression:
-      case K.SatisfiesExpression:
-      case K.NonNullExpression:
-      case K.TypeAssertionExpression:
-        t.expression = sub(node.expression);
-        break;
-      default:
-        break;
-    }
-    return t;
-  };
-  for (const rel of files) {
-    const sf = sourceFileFor(program, root, rel);
-    if (!sf) {
-      out.push({ record: "syntax", path: rel, tree: null, errors: [] });
-      continue;
-    }
-    const fw: FileWork = { rel, abs: toPosix(path.join(root, rel)), sf, program, checker: program.checker, decls: [], nameNodes: new Set() };
-    const errors = syntacticDiagnostics(fw, rel).map((d) => ({
-      range: d.range ?? { start: [1, 1], end: [1, 1] }, message: d.detail ?? "",
-    }));
-    out.push({ record: "syntax", path: rel, tree: toTree(sf, sf, 0), errors });
-  }
-  out.push({ record: "end", files: files.length });
-  return out;
-}
 
-export async function newAPI(cwd: string): Promise<any> {
-  await loadTypescript();
-  return new tsApiCtor({ cwd });
-}

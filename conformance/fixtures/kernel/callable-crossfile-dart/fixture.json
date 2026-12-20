@@ -1,5 +1,4 @@
 {
   "id": "callable-crossfile-dart",
-  "spec": "§9.5, §23, §24",
-  "note": "Dart has no tracked types. File A calls a target declared in File B. The warm overlay changes only File B so the target is no longer a function node. Warm artifacts must equal a cold run of the same final tree."
+  "note": "File A calls a target declared in File B. The warm overlay changes only File B so the target is no longer a function node. Warm artifacts must equal a cold run of the same final tree."
 }

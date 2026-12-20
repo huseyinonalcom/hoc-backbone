@@ -1,0 +1,758 @@
+{
+  "$defs": {
+    "AdapterInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "adapter": {
+          "type": "string"
+        },
+        "adapterVersion": {
+          "type": "string"
+        },
+        "language": {
+          "enum": [
+            "ts",
+            "go",
+            "dart"
+          ],
+          "type": "string"
+        },
+        "protocol": {
+          "type": "integer"
+        },
+        "toolchain": {
+          "$ref": "#/$defs/Toolchain"
+        }
+      },
+      "required": [
+        "language",
+        "adapter",
+        "adapterVersion",
+        "protocol"
+      ],
+      "type": "object"
+    },
+    "Callers": {
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "type": "integer"
+        },
+        "ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "count",
+        "ids"
+      ],
+      "type": "object"
+    },
+    "Declaration": {
+      "additionalProperties": false,
+      "properties": {
+        "backboneId": {
+          "type": "string"
+        },
+        "component": {
+          "const": true
+        },
+        "container": {
+          "type": "string"
+        },
+        "exported": {
+          "type": "boolean"
+        },
+        "fields": {
+          "items": {
+            "$ref": "#/$defs/Field"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "member": {
+          "const": true
+        },
+        "name": {
+          "type": "string"
+        },
+        "primitive": {
+          "type": "string"
+        },
+        "range": {
+          "$ref": "#/$defs/Range"
+        },
+        "tags": {
+          "additionalProperties": {},
+          "type": "object"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "primitive",
+        "exported",
+        "range"
+      ],
+      "type": "object"
+    },
+    "DocError": {
+      "additionalProperties": false,
+      "properties": {
+        "class": {
+          "enum": [
+            "code",
+            "kernel"
+          ],
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "range": {
+          "$ref": "#/$defs/Range"
+        },
+        "syntax": {
+          "const": true
+        }
+      },
+      "required": [
+        "class",
+        "id"
+      ],
+      "type": "object"
+    },
+    "Edge": {
+      "additionalProperties": false,
+      "properties": {
+        "derived": {
+          "$ref": "#/$defs/EdgeDerived"
+        },
+        "from": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "call",
+            "contains"
+          ],
+          "type": "string"
+        },
+        "locations": {
+          "items": {
+            "$ref": "#/$defs/Location"
+          },
+          "type": "array"
+        },
+        "sources": {
+          "items": {
+            "enum": [
+              "declared",
+              "observed"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "tags": {
+          "additionalProperties": {},
+          "type": "object"
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "kind",
+        "sources",
+        "locations",
+        "derived"
+      ],
+      "type": "object"
+    },
+    "EdgeDerived": {
+      "additionalProperties": false,
+      "properties": {
+        "indirect": {
+          "type": "boolean"
+        },
+        "unresolved": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "unresolved"
+      ],
+      "type": "object"
+    },
+    "ErrorEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "class": {
+          "enum": [
+            "code",
+            "kernel"
+          ],
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "range": {
+          "$ref": "#/$defs/Range"
+        },
+        "syntax": {
+          "const": true
+        }
+      },
+      "required": [
+        "class",
+        "id"
+      ],
+      "type": "object"
+    },
+    "Field": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "optional": {
+          "type": "boolean"
+        },
+        "tags": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "type"
+      ],
+      "type": "object"
+    },
+    "FileDerived": {
+      "additionalProperties": false,
+      "properties": {
+        "brokenCode": {
+          "type": "boolean"
+        },
+        "covered": {
+          "type": "boolean"
+        },
+        "harvestError": {
+          "type": "boolean"
+        },
+        "kernelFault": {
+          "type": "boolean"
+        },
+        "nodeCount": {
+          "type": "integer"
+        },
+        "nodesByType": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "nodeCount",
+        "covered",
+        "harvestError",
+        "brokenCode",
+        "kernelFault"
+      ],
+      "type": "object"
+    },
+    "FileEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "contentHash": {
+          "type": "string"
+        },
+        "declarations": {
+          "items": {
+            "$ref": "#/$defs/Declaration"
+          },
+          "type": "array"
+        },
+        "derived": {
+          "$ref": "#/$defs/FileDerived"
+        },
+        "errors": {
+          "items": {
+            "$ref": "#/$defs/ErrorEntry"
+          },
+          "type": "array"
+        },
+        "generated": {
+          "const": true
+        },
+        "language": {
+          "enum": [
+            "ts",
+            "go",
+            "dart",
+            "other"
+          ],
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "skipped": {
+          "const": "build-constraints"
+        },
+        "tags": {
+          "additionalProperties": {},
+          "type": "object"
+        },
+        "unsupported": {
+          "items": {
+            "$ref": "#/$defs/Unsupported"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "path",
+        "language",
+        "contentHash",
+        "derived"
+      ],
+      "type": "object"
+    },
+    "Hop": {
+      "additionalProperties": false,
+      "properties": {
+        "declaration": {
+          "type": "string"
+        },
+        "range": {
+          "$ref": "#/$defs/Range"
+        }
+      },
+      "required": [
+        "declaration",
+        "range"
+      ],
+      "type": "object"
+    },
+    "IR": {
+      "additionalProperties": false,
+      "properties": {
+        "configHash": {
+          "type": "string"
+        },
+        "derived": {
+          "$ref": "#/$defs/RepoDerived"
+        },
+        "edges": {
+          "items": {
+            "$ref": "#/$defs/Edge"
+          },
+          "type": "array"
+        },
+        "errors": {
+          "items": {
+            "$ref": "#/$defs/DocError"
+          },
+          "type": "array"
+        },
+        "files": {
+          "items": {
+            "$ref": "#/$defs/FileEntry"
+          },
+          "type": "array"
+        },
+        "imports": {
+          "items": {
+            "$ref": "#/$defs/Import"
+          },
+          "type": "array"
+        },
+        "irVersion": {
+          "const": "1.0"
+        },
+        "meta": {
+          "$ref": "#/$defs/Meta"
+        },
+        "nodes": {
+          "items": {
+            "$ref": "#/$defs/Node"
+          },
+          "type": "array"
+        },
+        "packages": {
+          "items": {
+            "$ref": "#/$defs/Package"
+          },
+          "type": "array"
+        },
+        "tags": {
+          "additionalProperties": {},
+          "type": "object"
+        }
+      },
+      "required": [
+        "irVersion",
+        "configHash",
+        "files",
+        "nodes",
+        "edges",
+        "imports",
+        "derived",
+        "meta"
+      ],
+      "type": "object"
+    },
+    "Import": {
+      "additionalProperties": false,
+      "properties": {
+        "external": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "range": {
+          "$ref": "#/$defs/Range"
+        },
+        "reexport": {
+          "const": true
+        },
+        "resolved": {
+          "type": "string"
+        },
+        "specifier": {
+          "type": "string"
+        },
+        "typeOnly": {
+          "const": true
+        },
+        "unresolved": {
+          "const": true
+        }
+      },
+      "required": [
+        "file",
+        "range",
+        "specifier"
+      ],
+      "type": "object"
+    },
+    "Kernel": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "const": "backbone"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ],
+      "type": "object"
+    },
+    "LinkIDs": {
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "type": "integer"
+        },
+        "ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "count",
+        "ids"
+      ],
+      "type": "object"
+    },
+    "Location": {
+      "additionalProperties": false,
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "range": {
+          "$ref": "#/$defs/Range"
+        },
+        "through": {
+          "items": {
+            "$ref": "#/$defs/Hop"
+          },
+          "type": "array"
+        },
+        "via": {
+          "enum": [
+            "call",
+            "reference",
+            "declared"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "file",
+        "range",
+        "via"
+      ],
+      "type": "object"
+    },
+    "Meta": {
+      "additionalProperties": false,
+      "properties": {
+        "adapters": {
+          "items": {
+            "$ref": "#/$defs/AdapterInfo"
+          },
+          "type": "array"
+        },
+        "kernel": {
+          "$ref": "#/$defs/Kernel"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "stage": {
+          "enum": [
+            "final"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "kernel",
+        "adapters",
+        "runId",
+        "stage"
+      ],
+      "type": "object"
+    },
+    "Node": {
+      "additionalProperties": false,
+      "properties": {
+        "backbone-id": {
+          "type": "string"
+        },
+        "derived": {
+          "$ref": "#/$defs/NodeDerived"
+        },
+        "file": {
+          "type": "string"
+        },
+        "props": {},
+        "range": {
+          "$ref": "#/$defs/Range"
+        },
+        "tags": {
+          "additionalProperties": {},
+          "type": "object"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "backbone-id",
+        "type",
+        "file",
+        "range",
+        "derived"
+      ],
+      "type": "object"
+    },
+    "NodeDerived": {
+      "additionalProperties": false,
+      "properties": {
+        "callDepth": {
+          "type": "integer"
+        },
+        "callees": {
+          "$ref": "#/$defs/LinkIDs"
+        },
+        "callers": {
+          "$ref": "#/$defs/Callers"
+        },
+        "cycleId": {
+          "type": "string"
+        },
+        "inCycle": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "callers",
+        "callees",
+        "callDepth",
+        "inCycle"
+      ],
+      "type": "object"
+    },
+    "Package": {
+      "additionalProperties": false,
+      "properties": {
+        "derived": {
+          "$ref": "#/$defs/PackageDerived"
+        },
+        "importPath": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "derived"
+      ],
+      "type": "object"
+    },
+    "PackageDerived": {
+      "additionalProperties": false,
+      "properties": {
+        "nodeCount": {
+          "type": "integer"
+        },
+        "nodesByType": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "nodeCount"
+      ],
+      "type": "object"
+    },
+    "Range": {
+      "additionalProperties": false,
+      "properties": {
+        "end": {
+          "items": false,
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "type": "array"
+        },
+        "start": {
+          "items": false,
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "type": "array"
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "type": "object"
+    },
+    "RepoDerived": {
+      "additionalProperties": false,
+      "properties": {
+        "brokenCodeCount": {
+          "type": "integer"
+        },
+        "harvestErrorCount": {
+          "type": "integer"
+        },
+        "kernelFaultCount": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "brokenCodeCount",
+        "harvestErrorCount",
+        "kernelFaultCount"
+      ],
+      "type": "object"
+    },
+    "Toolchain": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ],
+      "type": "object"
+    },
+    "Unsupported": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "range": {
+          "$ref": "#/$defs/Range"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://hoc.dev/backbone/ir.schema.json",
+  "$ref": {
+    "$ref": "#/$defs/IR"
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "BackboneIR"
+}

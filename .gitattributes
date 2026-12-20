@@ -1,3 +1,13 @@
+# LF everywhere: generated protocol files and other freshness-checked
+# outputs are compared byte for byte, so Windows checkouts must not get
+# CRLF copies.
+* text=auto eol=lf
+
 # Fixture content hashes are computed over exact file bytes; pin
 # fixture checkouts to LF so goldens match on every platform.
 conformance/fixtures/** text eol=lf
+
+*.png binary
+*.exe binary
+*.vsix binary
+*.tar.gz binary

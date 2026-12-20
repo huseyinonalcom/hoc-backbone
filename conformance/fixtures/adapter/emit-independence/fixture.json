@@ -1,5 +1,4 @@
 {
   "id": "emit-independence",
-  "spec": "§6.5",
   "note": "Every adapter record is identical when emitted alone or with all of scope. The harness replays request-all.json and request-subset.json over the same tree and compares per-record canonical bytes (the end record's file count legitimately differs)."
 }

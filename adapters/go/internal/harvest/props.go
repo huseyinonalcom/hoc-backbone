@@ -11,17 +11,18 @@ import (
 	"strings"
 
 	"github.com/huseyinonalcom/hoc-backbone/adapters/go/internal/protocol"
+	"github.com/huseyinonalcom/hoc-backbone/adapters/go/internal/protocol/extref"
 )
 
-// PropRange is one adapter propRanges entry (§8.2): a props path (stored
+// PropRange is one adapter propRanges entry: a props path (stored
 // keys and array indices) and the range of the producing expression.
 type PropRange struct {
-	Path  []any    `json:"path"`
+	Path  []any          `json:"path"`
 	Range protocol.Range `json:"range"`
 }
 
 // finishFile is harvest phase 2: props extraction, reference collection,
-// and R5 binding for one file (§6.5, §7.2, §8.2).
+// and R5 binding for one file.
 func (h *harvester) finishFile(fs *fileState) protocol.HarvestRecord {
 	if fs.unreadable != nil {
 		h.loadDiags = append(h.loadDiags, Diagnostic{
@@ -72,7 +73,7 @@ func (h *harvester) finishFile(fs *fileState) protocol.HarvestRecord {
 }
 
 // normalizeRefs renumbers chains 0-based dense in order of each
-// chain's first occurrence (§6.5) and sorts references by
+// chain's first occurrence and sorts references by
 // range.start. The walker allocates 1-based ids with gaps (spines
 // that record nothing); grouping in the kernel is by equality, but
 // the wire form must be dense.
@@ -127,7 +128,7 @@ func (fs *fileState) declByID(id string) *declWork {
 	return nil
 }
 
-// extractRootProps extracts props for one tracked declaration (§8.2).
+// extractRootProps extracts props for one tracked declaration.
 func (fs *fileState) extractRootProps(w *declWork) {
 	ex := &extractor{fs: fs, owner: w}
 	var (
@@ -177,7 +178,7 @@ func pathKey(path []any) string {
 }
 
 // rootConstructorValueInner extracts the props of a top-level constructor
-// expression without wrapping it in a node $expr (§8.2 root position).
+// expression without wrapping it in a node $expr.
 func (ex *extractor) rootConstructorValueInner(expr ast.Expr, entry *constructorEntry) (any, []PropRange, bool) {
 	e := unwrapValue(expr)
 	switch c := e.(type) {
@@ -203,7 +204,7 @@ type extractor struct {
 	owner *declWork
 }
 
-// extract evaluates §8.2 extraction X for expr at props path segs.
+// extract evaluates extraction X for expr at props path segs.
 // nested is the props path of the innermost enclosing nested constructor
 // call (nil at the top node). Returns the plain-or-$expr value and the
 // prop ranges for plain values at or below segs (root excluded when
@@ -244,7 +245,7 @@ func (ex *extractor) extract(expr ast.Expr, segs []any, nested []any) (any, []Pr
 		}
 		return mkExpr("other", ""), ranges
 	case *ast.UnaryExpr:
-		// §8.2: unary minus on a numeric literal is a plain number.
+		// Unary minus on a numeric literal is a plain number.
 		if c.Op == token.SUB {
 			if v, state := negatedBasicLit(c.X); state == litPlain {
 				recordRange()
@@ -308,7 +309,11 @@ func (ex *extractor) extract(expr ast.Expr, segs []any, nested []any) (any, []Pr
 		if idx, pa, ok := fs.matchConstructor(e); ok {
 			return ex.nodeExpr(e, idx, pa, segs, nested, mkExpr)
 		}
-		return mkExpr("call", fs.calleeRef(c.Fun)), ranges
+		m := mkExpr("call", fs.calleeRef(c.Fun))
+		if args := fs.typeArgs(c.Fun); len(args) > 0 {
+			m["typeArgs"] = args
+		}
+		return m, ranges
 	default:
 		return mkExpr("other", ""), ranges
 	}
@@ -429,7 +434,7 @@ func appendSeg(segs []any, seg any) []any {
 	return out
 }
 
-// storedKey applies §8.2 key escaping for $-prefixed source keys.
+// storedKey applies key escaping for $-prefixed source keys.
 func storedKey(k string) string {
 	if strings.HasPrefix(k, "$") {
 		return "$" + k
@@ -452,10 +457,10 @@ type litState int
 const (
 	litNone litState = iota
 	litPlain
-	litBig // integer outside ±2^53 (§8.2: bigint $expr, not plain)
+	litBig // integer outside ±2^53
 )
 
-// basicLitValue evaluates a literal under §8.2: integers outside
+// basicLitValue evaluates a literal: integers outside
 // ±2^53 are bigint, never plain floats.
 func basicLitValue(lit *ast.BasicLit) (any, litState) {
 	switch lit.Kind {
@@ -503,7 +508,7 @@ func basicLitValue(lit *ast.BasicLit) (any, litState) {
 }
 
 // negatedBasicLit evaluates -lit (through parentheses and repeated
-// minus) under §8.2.
+// minus)
 func negatedBasicLit(expr ast.Expr) (any, litState) {
 	e := unwrapValue(expr)
 	if u, ok := e.(*ast.UnaryExpr); ok && u.Op == token.SUB {
@@ -541,7 +546,7 @@ const (
 	plainNone
 )
 
-// constPlainValue converts a *types.Const to a plain JSON value (§8.2).
+// constPlainValue converts a *types.Const to a plain JSON value.
 func constPlainValue(obj types.Object) (any, constState) {
 	c, ok := obj.(*types.Const)
 	if !ok || c.Val() == nil {
@@ -574,7 +579,7 @@ func constValuePlain(v constant.Value) (any, constState) {
 	return nil, plainNone
 }
 
-// constKeyString formats a constant map key per §8.2.
+// constKeyString formats a constant map key
 func constKeyString(v constant.Value) string {
 	switch v.Kind() {
 	case constant.String:
@@ -627,7 +632,7 @@ func (fs *fileState) refForObject(obj types.Object) string {
 	if w := fs.declByObject(obj); w != nil {
 		return w.id
 	}
-	return protocol.ExtRef(obj.Pkg().Path(), obj.Name())
+	return extref.Of(obj.Pkg().Path(), obj.Name())
 }
 
 // declByObject finds the declWork for an object via the global registry.
@@ -694,6 +699,52 @@ func (fs *fileState) calleeRef(fun ast.Expr) string {
 		return ""
 	}
 	return fs.refForObject(obj)
+}
+
+// typeArgs returns the explicit type arguments of an instantiated
+// callee: a ref $expr for each argument naming a type, other
+// $expr otherwise. Index expressions that are not instantiations
+// (indexing a slice or map of funcs) give none.
+func (fs *fileState) typeArgs(fun ast.Expr) []any {
+	if fs.info == nil {
+		return nil
+	}
+	var indices []ast.Expr
+	switch ix := fun.(type) {
+	case *ast.IndexExpr:
+		indices = []ast.Expr{ix.Index}
+	case *ast.IndexListExpr:
+		indices = ix.Indices
+	default:
+		return nil
+	}
+	out := make([]any, 0, len(indices))
+	for _, idx := range indices {
+		tv, ok := fs.info.Types[idx]
+		if !ok || !tv.IsType() {
+			return nil
+		}
+		text, truncated := fs.textOf(idx)
+		m := map[string]any{"$expr": "other", "range": fs.rangeOf(idx.Pos(), idx.End()), "text": text}
+		if truncated {
+			m["truncated"] = true
+		}
+		var obj types.Object
+		switch t := idx.(type) {
+		case *ast.Ident:
+			obj = fs.info.Uses[t]
+		case *ast.SelectorExpr:
+			obj = fs.info.Uses[t.Sel]
+		}
+		if obj != nil {
+			if ref := fs.refForObject(obj); ref != "" {
+				m["$expr"] = "ref"
+				m["ref"] = ref
+			}
+		}
+		out = append(out, m)
+	}
+	return out
 }
 
 func (fs *fileState) infoTypeOf(lit *ast.CompositeLit) types.Type {

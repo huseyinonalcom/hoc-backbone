@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 import { describe } from "./describe.js";
-import { harvest, parseFiles, signatureAt, newAPI } from "./harvest.js";
+import { harvest } from "./harvest.js";
+import { newAPI } from "./newAPI.js";
+import { parseFiles } from "./parseFiles.js";
+import { signatureAt } from "./signatureAt.js";
 import type { HarvestRequest, ParseRequest, SignatureRequest } from "./protocol.js";
 
 async function readStdin(): Promise<string> {

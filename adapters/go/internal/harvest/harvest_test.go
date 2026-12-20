@@ -63,6 +63,42 @@ func Run() {}
 	t.Fatal("no record for internal/app/app.go (case run)")
 }
 
+// A nested module without a go.work loads from inside itself, so
+// neither module's packages fail with "main module does not contain".
+func TestHarvestMultiModule(t *testing.T) {
+	root := t.TempDir()
+	writeFix(t, root, "go.mod", "module example.com/app\n\ngo 1.24\n")
+	writeFix(t, root, "internal/app/app.go", "package app\n\nfunc Run() {}\n")
+	writeFix(t, root, "lib/go.mod", "module example.com/lib\n\ngo 1.24\n")
+	writeFix(t, root, "lib/pkg/pkg.go", "package pkg\n\nfunc Do() {}\n")
+	scope := []FileInput{
+		{Rel: "internal/app/app.go", Abs: filepath.Join(root, "internal/app/app.go")},
+		{Rel: "lib/pkg/pkg.go", Abs: filepath.Join(root, "lib/pkg/pkg.go")},
+	}
+	res, err := Harvest(root, scope, Settings{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range res.Diags {
+		t.Errorf("unexpected diagnostic %s: %s", d.ID, d.Detail)
+	}
+	got := map[string]string{}
+	for _, p := range res.Packages {
+		got[p.Path] = p.ImportPath
+	}
+	want := map[string]string{"internal/app": "example.com/app/internal/app", "lib/pkg": "example.com/lib/pkg"}
+	for dir, ip := range want {
+		if got[dir] != ip {
+			t.Errorf("package %s: import path %q, want %q", dir, got[dir], ip)
+		}
+	}
+	for _, f := range res.Files {
+		if f.Skipped != "" || len(f.Declarations) == 0 {
+			t.Errorf("file %s: skipped=%q declarations=%d", f.Path, f.Skipped, len(f.Declarations))
+		}
+	}
+}
+
 func writeFix(t *testing.T, root, rel, body string) {
 	t.Helper()
 	p := filepath.Join(root, filepath.FromSlash(rel))
@@ -241,11 +277,11 @@ func TestHarvestFixture(t *testing.T) {
 	}
 }
 
-// Signature tracking (§6): tracked types synthesize constructors for
+// Signature tracking: tracked types synthesize constructors for
 // every matching function; propsArg is the first struct parameter.
-// §7.4/§9.3: init() is the init category, deduplicated init@2;
-// §9.4: a lone import's range includes the keyword; member ranges
-// are the keyed elements (§9.4) including unkeyed fields (§7.2 R7).
+// init() is the init category, deduplicated init@2;
+// A lone import's range includes the keyword; member ranges
+// are the keyed elements including unkeyed fields.
 func TestHarvestInitImportAndMemberRanges(t *testing.T) {
 	root := t.TempDir()
 	writeFix(t, root, "go.mod", "module example.com/fix\n\ngo 1.24\n")
@@ -302,7 +338,7 @@ func init() {}
 	if _, st, ok := find("import:fmt"); !ok || st[1] != 1 {
 		t.Errorf("import range start = %v (found=%v), want col 1", st, ok)
 	}
-	// Members: keyed and unkeyed forms both exist (§7.2 R7), and the
+	// Members: keyed and unkeyed forms both exist, and the
 	// keyed member's range starts at the key, not the func keyword:
 	// `var h = handlers{Run: func() {}}` — "Run" starts at col 18.
 	if _, st, ok := find("h.Run"); !ok {
@@ -315,7 +351,7 @@ func init() {}
 	}
 }
 
-// §7.5: a composite literal of a tracked type is not a node (calls
+// A composite literal of a tracked type is not a node (calls
 // only); alias result types match via Unalias; a same-named method
 // is not a constructor.
 func TestHarvestTrackedCallRules(t *testing.T) {
@@ -372,7 +408,7 @@ var C = define.Thing{}
 	}
 }
 
-// §8.2: unary minus on a numeric literal is plain; integers
+// Unary minus on a numeric literal is plain; integers
 // outside ±2^53 are bigint $exprs, never plain floats.
 func TestHarvestPropsNumericLiterals(t *testing.T) {
 	root := t.TempDir()
@@ -433,7 +469,7 @@ var A = define.Make(define.In{Neg: -5, Pos: 7, Big: 9007199254740993, NegF: -1.5
 	}
 }
 
-// §8.2: a method call in props is a call $expr whose ref resolves
+// A method call in props is a call $expr whose ref resolves
 // through Selections (Uses has no entry for method values).
 func TestHarvestPropsMethodCalleeRef(t *testing.T) {
 	root := t.TempDir()
@@ -488,7 +524,78 @@ var A = define.Make(define.In{V: define.Helper{}.M()})
 	}
 }
 
-// §10.4 rule 3: V[i].F / V[k].F with a constant index resolve to
+// Fields and typeArgs: a struct type declaration lists its
+// exported fields with tags, and an explicitly instantiated call in
+// props carries a ref $expr per type argument.
+func TestHarvestFieldsAndTypeArgs(t *testing.T) {
+	root := t.TempDir()
+	writeFix(t, root, "go.mod", "module example.com/fix\n\ngo 1.24\n")
+	writeFix(t, root, "internal/define/define.go", `
+package define
+
+type Thing struct{}
+type Schema struct{}
+type In struct{ Schema Schema }
+
+func Make(in In) *Thing   { return &Thing{} }
+func SchemaOf[T any]() Schema { return Schema{} }
+`)
+	writeFix(t, root, "internal/app/app.go", `
+package app
+
+import "example.com/fix/internal/define"
+
+type Base struct{ Tenant string }
+
+type Input struct {
+	Base
+	ID, Name string `+"`json:\"name,omitempty\" db:\"n\"`"+`
+	Count    *int
+	hidden   bool
+}
+
+var A = define.Make(define.In{Schema: define.SchemaOf[Input]()})
+`)
+	scope := []FileInput{
+		{Rel: "internal/define/define.go", Abs: filepath.Join(root, "internal/define/define.go")},
+		{Rel: "internal/app/app.go", Abs: filepath.Join(root, "internal/app/app.go")},
+	}
+	res, err := Harvest(root, scope, Settings{
+		TrackedTypes: []TrackedType{{Type: "Thing", NodeType: "Thing"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var props map[string]any
+	var fields []string
+	for _, rec := range res.Files {
+		for _, d := range rec.Declarations {
+			switch d.Name {
+			case "A":
+				props, _ = d.Props.(map[string]any)
+			case "Input":
+				for _, f := range d.Fields {
+					fields = append(fields, f.Name+":"+f.Type+":"+f.Tags["json"]+":"+f.Tags["db"])
+				}
+			}
+		}
+	}
+	want := []string{"Base:Base::", "ID:string:name,omitempty:n", "Name:string:name,omitempty:n", "Count:*int::"}
+	if strings.Join(fields, "|") != strings.Join(want, "|") {
+		t.Errorf("Input fields = %v, want %v", fields, want)
+	}
+	schema, _ := props["Schema"].(map[string]any)
+	args, _ := schema["typeArgs"].([]any)
+	if len(args) != 1 {
+		t.Fatalf("Schema typeArgs = %#v, want one entry", schema["typeArgs"])
+	}
+	arg, _ := args[0].(map[string]any)
+	if arg["$expr"] != "ref" || arg["ref"] != "decl:internal/app/app.go#Input" || arg["text"] != "Input" {
+		t.Errorf("typeArgs[0] = %#v, want ref to decl:internal/app/app.go#Input", arg)
+	}
+}
+
+// Rule 3: V[i].F / V[k].F with a constant index resolve to
 // the like-named member of that element, not an overwritten sibling.
 func TestHarvestMemberIndexRefs(t *testing.T) {
 	root := t.TempDir()

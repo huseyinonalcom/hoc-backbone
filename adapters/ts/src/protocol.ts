@@ -2,7 +2,7 @@
  * Adapter protocol types — GENERATED from
  * schema/adapter-protocol.schema.json by
  * scripts/gen-adapter-protocol.mjs. Do not edit by hand;
- * regenerate after running `backbone schema`.
+ * regenerate after running `go run ./cmd/schemaemit`.
  */
 
 export const protocolVersion = 2 as const;
@@ -13,6 +13,7 @@ export interface AdapterDecl {
   component?: boolean;
   container?: string;
   exported: boolean;
+  fields?: Field[];
   member?: boolean;
   name: string;
   primitive: string;
@@ -44,6 +45,13 @@ export interface Describe {
 export interface EntryRef {
   index: number;
   list: string;
+}
+
+export interface Field {
+  name: string;
+  optional?: boolean;
+  tags?: Record<string, string>;
+  type: string;
 }
 
 export interface HarvestRecordBase {

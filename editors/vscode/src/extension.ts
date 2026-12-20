@@ -1,3 +1,4 @@
+import * as path from "node:path";
 import * as vscode from "vscode";
 import {
   LanguageClient,
@@ -18,10 +19,12 @@ import { trackFunctionsWithSignature } from "./trackSignature";
 
 /**
  * Activation flow: unless backbone.serverPath overrides the server
- * binary, adapters are built on this machine on first activation
- * (lazily, per language present in the workspace) into global
- * storage — the VSIX ships only the kernel + bridge binaries and
- * the adapter sources. Toolchain discovery runs settings > PATH >
+ * binary, the kernel and bridge are assembled in global storage and
+ * the server starts; each full run reports the languages the config
+ * scans (backbone/irStatus), and adapters for those languages are
+ * then built on this machine — the VSIX ships only the kernel +
+ * bridge binaries and the adapter sources. A newly built adapter
+ * triggers backbone/rerun. Toolchain discovery runs settings > PATH >
  * common locations, with a wizard prompt when discovery fails. The
  * Backbone Adapters view (Explorer) plus the Backbone Adapters
  * output channel report per-adapter results with Retry / Locate
@@ -36,6 +39,12 @@ let startedServerPath: string | undefined;
 let lastIrFresh: boolean | undefined;
 let lastConfigError: string | undefined;
 let buildingAdapters = false;
+/** Languages the server's last full run scanned. */
+let serverLanguages: AdapterLang[] = [];
+/** Languages whose adapter was already resolved in this session. */
+const handledLanguages = new Set<AdapterLang>();
+/** Serialises adapter builds within this window. */
+let buildQueue: Promise<unknown> = Promise.resolve();
 
 interface IrStatus {
   runId?: string;
@@ -44,6 +53,8 @@ interface IrStatus {
   finishedAt?: number;
   /** Set when the last full run stopped on a config (tool) error. */
   error?: string;
+  /** Languages of the scanned files (full runs only). */
+  languages?: string[];
 }
 
 const KIND_FOR_LANG: Record<AdapterLang, ToolchainKind> = {
@@ -97,32 +108,26 @@ async function focusAdaptersView(): Promise<void> {
   }
 }
 
-async function detectNeededLanguages(): Promise<Record<AdapterLang, boolean>> {
-  const needed: Record<AdapterLang, boolean> = {
-    go: false,
-    ts: false,
-    dart: false,
-  };
-  const folders = vscode.workspace.workspaceFolders;
-  if (!folders || folders.length === 0) {
-    return needed;
+
+/**
+ * The repository the server runs on: the first workspace folder with
+ * a backbone.config.mts at its root, else the first folder.
+ */
+async function backboneRoot(): Promise<vscode.WorkspaceFolder | undefined> {
+  const folders = vscode.workspace.workspaceFolders ?? [];
+  for (const folder of folders) {
+    try {
+      await vscode.workspace.fs.stat(
+        vscode.Uri.joinPath(folder.uri, "backbone.config.mts")
+      );
+      return folder;
+    } catch {
+      // no config in this folder
+    }
   }
-  const [go, ts, dart] = await Promise.all([
-    vscode.workspace.findFiles("**/*.go", undefined, 1),
-    vscode.workspace.findFiles(
-      "**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
-      undefined,
-      6
-    ),
-    vscode.workspace.findFiles("**/*.dart", undefined, 1),
-  ]);
-  needed.go = go.length > 0;
-  // backbone.config.mts alone does not need the TS adapter (config
-  // evaluation is kernel-owned); any other TS/JS file does.
-  needed.ts = ts.some((u) => !u.fsPath.endsWith("backbone.config.mts"));
-  needed.dart = dart.length > 0;
-  return needed;
+  return folders[0];
 }
+
 
 function resolveToolchain(
   lang: AdapterLang,
@@ -177,8 +182,16 @@ async function promptForToolchain(
 }
 
 interface BuildRunOptions {
+  /** Languages to build; omitted means none (kernel and bridge only). */
+  langs?: AdapterLang[];
   onlyLang?: AdapterLang;
   forceAll?: boolean;
+}
+
+interface BuildRunOutcome {
+  serverPath?: string;
+  /** Whether any adapter payload was (re)built rather than reused. */
+  rebuilt: boolean;
 }
 
 /**
@@ -187,12 +200,24 @@ interface BuildRunOptions {
  * assembled kernel path, or undefined when assembly itself failed
  * (already messaged with View/Retry actions).
  */
-async function runAdapterBuild(
+function runAdapterBuild(
   context: vscode.ExtensionContext,
   opts: BuildRunOptions
-): Promise<string | undefined> {
+): Promise<BuildRunOutcome> {
+  const run = buildQueue.then(() => runAdapterBuildNow(context, opts));
+  buildQueue = run.catch(() => undefined);
+  return run;
+}
+
+async function runAdapterBuildNow(
+  context: vscode.ExtensionContext,
+  opts: BuildRunOptions
+): Promise<BuildRunOutcome> {
   const config = vscode.workspace.getConfiguration("backbone");
-  const needed = await detectNeededLanguages();
+  const needed: Record<AdapterLang, boolean> = { go: false, ts: false, dart: false };
+  for (const lang of opts.langs ?? []) {
+    needed[lang] = true;
+  }
   if (opts.onlyLang) {
     needed[opts.onlyLang] = true;
   }
@@ -219,8 +244,7 @@ async function runAdapterBuild(
   refreshStatusBar();
   try {
     const version = String(
-      (context.extension.packageJSON as { version?: string }).version ??
-        "0.0.1"
+      (context.extension.packageJSON as { version: string }).version
     );
     const { serverPath, results } = await vscode.window.withProgress(
       {
@@ -269,10 +293,10 @@ async function runAdapterBuild(
       if (choice === "View adapters") {
         await focusAdaptersView();
       } else if (choice === "Retry build") {
-        return runAdapterBuild(context, { forceAll: true });
+        return runAdapterBuildNow(context, { langs: opts.langs, forceAll: true });
       }
     }
-    return serverPath;
+    return { serverPath, rebuilt: results.some((r) => r.status === "built") };
   } catch (err) {
     buildingAdapters = false;
     adaptersProvider?.setBuilding(undefined, false);
@@ -288,33 +312,91 @@ async function runAdapterBuild(
       adaptersOutput?.show(true);
       await focusAdaptersView();
     } else if (choice === "Retry") {
-      return runAdapterBuild(context, opts);
+      return runAdapterBuildNow(context, opts);
     }
-    return undefined;
+    return { rebuilt: false };
   }
 }
 
-function startLanguageServer(serverBin: string): void {
+/**
+ * Builds the adapters for languages the server scans that this
+ * session has not resolved yet, and asks the server to rerun when a
+ * payload was newly built.
+ */
+async function buildReportedLanguages(
+  context: vscode.ExtensionContext,
+  languages: string[]
+): Promise<void> {
+  serverLanguages = ADAPTER_LANGS.filter((l) => languages.includes(l));
+  const missing = serverLanguages.filter((l) => !handledLanguages.has(l));
+  if (missing.length === 0) {
+    return;
+  }
+  for (const lang of missing) {
+    handledLanguages.add(lang);
+  }
+  const { rebuilt } = await runAdapterBuild(context, { langs: serverLanguages });
+  if (rebuilt) {
+    void client?.sendNotification("backbone/rerun");
+  }
+}
+
+/**
+ * The server environment: the resolved toolchain directories first on
+ * PATH, so the bridge and the payloads it spawns find go, node and
+ * dart the same way the adapter build did.
+ */
+function serverEnv(
+  config: vscode.WorkspaceConfiguration
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  const pathKey =
+    Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
+  const dirs: string[] = [];
+  for (const lang of ADAPTER_LANGS) {
+    const tc = resolveToolchain(lang, config);
+    if (tc) {
+      const dir = path.dirname(tc);
+      if (!dirs.includes(dir)) {
+        dirs.push(dir);
+      }
+    }
+  }
+  if (dirs.length > 0) {
+    env[pathKey] = [...dirs, env[pathKey] ?? ""]
+      .filter((p) => p !== "")
+      .join(path.delimiter);
+  }
+  return env;
+}
+
+async function startLanguageServer(
+  serverBin: string,
+  context?: vscode.ExtensionContext
+): Promise<void> {
   startedServerPath = serverBin;
   const config = vscode.workspace.getConfiguration("backbone");
-  const serverArgs = ["lsp"];
-  const folders = vscode.workspace.workspaceFolders;
-  if (folders && folders.length > 0) {
-    serverArgs.push("--root", folders[0].uri.fsPath);
+  const serverArgs: string[] = [];
+  const root = await backboneRoot();
+  if (root) {
+    serverArgs.push("--root", root.uri.fsPath);
   }
   const serverOptions: ServerOptions = {
     command: serverBin,
     args: serverArgs,
     transport: TransportKind.stdio,
+    options: { env: serverEnv(config) },
   };
+  const watch = (glob: string) =>
+    vscode.workspace.createFileSystemWatcher(
+      root ? new vscode.RelativePattern(root, glob) : glob
+    );
 
   const clientOptions: LanguageClientOptions = {
     documentSelector: [
       { scheme: "file", language: "go" },
       { scheme: "file", language: "typescript" },
       { scheme: "file", language: "typescriptreact" },
-      { scheme: "file", language: "javascript" },
-      { scheme: "file", language: "javascriptreact" },
       { scheme: "file", language: "dart" },
     ],
     // Changes made outside editor buffers (another tool, a checkout)
@@ -322,8 +404,8 @@ function startLanguageServer(serverBin: string): void {
     // touch the config or the scanned sources.
     synchronize: {
       fileEvents: [
-        vscode.workspace.createFileSystemWatcher("**/backbone.config.mts"),
-        vscode.workspace.createFileSystemWatcher("**/*.{go,ts,tsx,mts,cts,dart}"),
+        watch("backbone.config.mts"),
+        watch("**/*.{go,ts,tsx,mts,cts,dart}"),
       ],
     },
     outputChannelName: "Backbone",
@@ -353,6 +435,9 @@ function startLanguageServer(serverBin: string): void {
       lastConfigError = undefined;
     }
     refreshStatusBar();
+    if (context && status.languages) {
+      void buildReportedLanguages(context, status.languages);
+    }
   });
 
   refreshStatusBar();
@@ -371,12 +456,14 @@ async function buildAndMaybeStart(
   context: vscode.ExtensionContext,
   opts: BuildRunOptions
 ): Promise<void> {
-  const serverPath = await runAdapterBuild(context, opts);
+  const { serverPath, rebuilt } = await runAdapterBuild(context, opts);
   if (serverPath && !startedServerPath) {
-    startLanguageServer(serverPath);
+    await startLanguageServer(serverPath, context);
+  } else if (rebuilt) {
+    // The bridge spawns payloads per request, so a rerun picks up the
+    // rebuilt adapter.
+    void client?.sendNotification("backbone/rerun");
   }
-  // When the server is already running, rebuilt payloads are picked
-  // up on the next harvest (the bridge spawns payloads per request).
 }
 
 export async function activate(
@@ -416,7 +503,9 @@ export async function activate(
           arg instanceof AdapterTreeItem ? arg.lang : undefined;
         await buildAndMaybeStart(
           context,
-          lang ? { onlyLang: lang } : { forceAll: true }
+          lang
+            ? { langs: serverLanguages, onlyLang: lang }
+            : { langs: serverLanguages, forceAll: true }
         );
       }
     ),
@@ -428,7 +517,7 @@ export async function activate(
         const config = vscode.workspace.getConfiguration("backbone");
         const picked = await promptForToolchain(lang, config, true);
         if (picked) {
-          await buildAndMaybeStart(context, { onlyLang: lang });
+          await buildAndMaybeStart(context, { langs: serverLanguages, onlyLang: lang });
         }
       }
     ),
@@ -454,7 +543,7 @@ export async function activate(
           "External server via backbone.serverPath; on-client adapter builds are skipped.",
       });
     }
-    startLanguageServer(override);
+    await startLanguageServer(override);
     return;
   }
 

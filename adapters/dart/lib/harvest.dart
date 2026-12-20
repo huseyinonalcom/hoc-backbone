@@ -1,6 +1,6 @@
-/// Dart harvest (§6.5–§6.6, §9.5 catalog) on the analyzer element model.
+/// Dart harvest on the analyzer element model.
 ///
-/// Catalog (primitive categories, mirroring §7.3/§7.4):
+/// Catalog (primitive categories, mirroring the TS and Go catalogs):
 /// `function` (top-level functions, getters by `name`, setters by
 /// `name=`), `class`, `mixin`, `enum`, `type` (typedefs and extension
 /// types), `extension` (extensions; unnamed are `extension` with `@k`
@@ -8,8 +8,10 @@
 /// `import` (`import:<uri>`), `reexport` (`export:<uri>`—recorded as
 /// `reexport:<uri>`), `directive` (`part:<uri>`, `partof`, `library`).
 /// Exported means the name does not start with `_` (Dart privacy).
-/// Dart defines no tracked types in this version (§7.5), so no
-/// tracked/props are emitted. Units are libraries: a `part of` file
+/// A top-level variable initialised by a call (a function, method or
+/// constructor invocation) whose static type is named by a tracked type
+/// is a `node`; its props are the call's named arguments, or its first
+/// positional argument when it has none. Units are libraries: a `part of` file
 /// joins its library's unit; reads cover unit members plus resolved
 /// in-repo import/export/part targets (fixpoint).
 import 'dart:convert';
@@ -21,76 +23,16 @@ import 'package:analyzer/dart/analysis/results.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
+import 'package:analyzer/dart/constant/value.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/file_system/file_system.dart';
 import 'package:analyzer/file_system/overlay_file_system.dart';
 import 'package:analyzer/file_system/physical_file_system.dart';
 import 'package:backbone_adapter_dart/protocol.dart';
+import 'package:backbone_adapter_dart/sdk_path.dart';
+import 'package:backbone_adapter_dart/type_name.dart';
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:path/path.dart' as p;
-
-/// Finds the Dart SDK root for the analyzer. Under the Dart VM the
-/// resolved executable sits in the SDK's bin/ directory; in a
-/// compiled executable it points at the adapter binary instead, so
-/// also check DART_SDK and the `dart` executable on PATH. The SDK
-/// root is an ancestor of any of those candidates.
-String? findDartSdkPath() {
-  bool looksLikeSdk(String root) =>
-      io.File('$root/lib/_internal/sdk_library_metadata/lib/libraries.dart')
-          .existsSync();
-  String? sdkFromCandidate(String candidate) {
-    var dir = io.File(candidate).parent;
-    for (var i = 0; i < 4; i++) {
-      if (looksLikeSdk(dir.path)) return dir.path;
-      // Flutter layouts nest the SDK at bin/cache/dart-sdk.
-      for (final sub in const ['bin/cache/dart-sdk', 'cache/dart-sdk']) {
-        final nested = p.join(dir.path, sub);
-        if (looksLikeSdk(nested)) return nested;
-      }
-      dir = dir.parent;
-    }
-    return null;
-  }
-
-  // A vendored SDK beside the compiled adapter wins, so release
-  // trees run without a Dart SDK installed on the machine.
-  final exeDir = io.Directory(io.Platform.resolvedExecutable).parent.path;
-  final sibling = p.join(exeDir, 'dart-sdk');
-  if (looksLikeSdk(sibling)) return sibling;
-  final env = io.Platform.environment['DART_SDK'];
-  if (env != null && env.isNotEmpty && looksLikeSdk(env)) return env;
-  final fromExe = sdkFromCandidate(io.Platform.resolvedExecutable);
-  if (fromExe != null) return fromExe;
-  try {
-    final finder = io.Platform.isWindows ? 'where' : 'which';
-    final result = io.Process.runSync(finder, ['dart']);
-    if (result.exitCode == 0) {
-      for (final line in result.stdout.toString().split('\n')) {
-        final candidate = line.trim();
-        if (candidate.isEmpty) continue;
-        final sdk = sdkFromCandidate(candidate);
-        if (sdk != null) return sdk;
-      }
-    }
-  } catch (_) {
-    // Fall through to the manual PATH scan.
-  }
-  // `where`/`which` miss extensionless shims (for example FVM's dart
-  // script), so also scan PATH entries directly.
-  final pathEnv = io.Platform.environment['PATH'];
-  if (pathEnv != null) {
-    for (final entry in pathEnv.split(io.Platform.isWindows ? ';' : ':')) {
-      if (entry.trim().isEmpty) continue;
-      for (final name in const ['dart', 'dart.exe', 'dart.bat']) {
-        final candidate = io.File(p.join(entry.trim(), name));
-        if (!candidate.existsSync()) continue;
-        final sdk = sdkFromCandidate(candidate.path);
-        if (sdk != null) return sdk;
-      }
-    }
-  }
-  return null;
-}
 
 class _Decl {
   _Decl(this.finalName, this.baseName, this.primitive, this.exported, this.range);
@@ -100,13 +42,84 @@ class _Decl {
   final String primitive;
   final bool exported;
   final Map<String, Object?> range;
+  List<Field> fields = const [];
+  int tracked = -1;
+  Expression? trackedCall;
+  Object? props;
+  bool hasProps = false;
 
   Map<String, Object?> toJson() => {
         'name': finalName,
         'primitive': primitive,
         'exported': exported,
         'range': range,
+        if (fields.isNotEmpty) 'fields': fields.map((f) => f.toJson()).toList(),
+        if (tracked >= 0) 'tracked': {'list': 'trackedTypes', 'index': tracked},
+        if (hasProps) 'props': props,
       };
+}
+
+/// The callee shapes a tracked-type constructor call can take.
+bool _isCall(Expression e) =>
+    e is InstanceCreationExpression ||
+    e is MethodInvocation ||
+    e is FunctionExpressionInvocation;
+
+Expression _unwrap(Expression e) {
+  var cur = e;
+  while (cur is ParenthesizedExpression) {
+    cur = cur.expression;
+  }
+  return cur;
+}
+
+List<Argument> _argsOf(Expression call) {
+  if (call is InstanceCreationExpression) return call.argumentList.arguments;
+  if (call is MethodInvocation) return call.argumentList.arguments;
+  if (call is FunctionExpressionInvocation) return call.argumentList.arguments;
+  return const [];
+}
+
+/// Escapes `$`-prefixed source keys, which are reserved for `$expr`
+/// and `$dynamic`.
+String _storedKey(String k) => k.startsWith(r'$') ? '\$$k' : k;
+
+/// Plain values beyond ±2^53 lose precision in JSON numbers.
+const int _maxSafeInt = 9007199254740992;
+
+/// Collapsed source text of node, at most 256 code points.
+(String, bool) _exprText(String? content, AstNode node) {
+  final raw = content != null && node.end <= content.length
+      ? content.substring(node.offset, node.end)
+      : node.toSource();
+  final collapsed = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+  final runes = collapsed.runes.toList();
+  if (runes.length > 256) {
+    return (String.fromCharCodes(runes.take(256)), true);
+  }
+  return (collapsed, false);
+}
+
+/// The public instance fields of a class in source order.
+List<Field> _classFields(ClassDeclaration c) {
+  final out = <Field>[];
+  for (final member in c.body.members) {
+    if (member is! FieldDeclaration || member.isStatic) continue;
+    final type = member.fields.type;
+    final typeText = type == null
+        ? ''
+        : type.toSource().split(RegExp(r'\s+')).where((s) => s.isNotEmpty).join(' ');
+    for (final v in member.fields.variables) {
+      final name = v.name.lexeme;
+      if (_isPrivate(name)) continue;
+      out.add(Field(
+        name: name,
+        type: typeText,
+        optional: type?.question != null ? true : null,
+      ));
+    }
+  }
+  return out;
 }
 
 class _FileWork {
@@ -119,6 +132,7 @@ class _FileWork {
   final List<_Decl> decls = [];
   final List<Map<String, Object?>> imports = [];
   final List<String> resolvedTargets = []; // in-repo rel paths (reads fixpoint)
+  String? analysisError;
 
   Map<String, Object?>? rangeOf(AstNode node) => _rangeOfUnit(unit, node);
 
@@ -170,7 +184,8 @@ String _hashBytes(List<int> bytes) =>
 
 class DartHarvest {
   DartHarvest(this.request)
-      : rootAbs = p.normalize(p.absolute(request.repoRoot)) {
+      : rootAbs = p.normalize(p.absolute(request.repoRoot)),
+        trackedSignatures = _trackedSignatures(request.settings) {
     _rootAbs = rootAbs;
     for (final ov in request.overlays ?? const <Overlay>[]) {
       _overlaysByAbs[p.normalize(p.join(rootAbs, ov.path))] = ov.text;
@@ -179,6 +194,27 @@ class DartHarvest {
 
   final HarvestRequest request;
   final String rootAbs;
+  final List<String> trackedSignatures;
+  final Map<String, String> _analysisErrors = {};
+
+  static List<String> _trackedSignatures(Object? settings) {
+    if (settings is! Map) return const [];
+    final list = settings['trackedTypes'];
+    if (list is! List) return const [];
+    return [
+      for (final t in list)
+        if (t is Map && t['signature'] is String) t['signature'] as String else '',
+    ];
+  }
+
+  /// The trackedTypes index of e's constructor, or -1.
+  int trackedIndexOf(Expression? e) {
+    if (e == null || trackedSignatures.isEmpty) return -1;
+    final x = _unwrap(e);
+    if (!_isCall(x)) return -1;
+    final name = typeNameOf(x.staticType);
+    return name == null ? -1 : trackedSignatures.indexOf(name);
+  }
   AnalysisContextCollection? _collection;
   final Map<String, _FileWork> _works = {};
   final Map<String, ResolvedUnitResult?> _units = {};
@@ -188,13 +224,19 @@ class DartHarvest {
   String absOf(String rel) => p.join(rootAbs, rel);
   String relOf(String abs) => _relOf(abs) ?? _posix(abs);
 
-  AnalysisContext get context {
+  /// The analysis context that owns abs, so a nested package resolves
+  /// its own `package:` imports.
+  AnalysisContext contextFor(String abs) {
     _collection ??= AnalysisContextCollection(
       includedPaths: [rootAbs],
       sdkPath: _normalizedSdkPath(),
       resourceProvider: _provider,
     );
-    return _collection!.contextFor(rootAbs);
+    try {
+      return _collection!.contextFor(abs);
+    } on StateError {
+      return _collection!.contextFor(rootAbs);
+    }
   }
 
   String? _normalizedSdkPath() {
@@ -218,13 +260,15 @@ class DartHarvest {
     if (_units.containsKey(norm)) return _units[norm];
     ResolvedUnitResult? out;
     try {
-      final ctx = context;
+      final ctx = contextFor(norm);
       final res = await ctx.currentSession.getResolvedUnit(norm);
-      if (res is ResolvedUnitResult) out = res;
-    } catch (e) {
-      if (io.Platform.environment['BACKBONE_DART_DEBUG'] != null) {
-        io.stderr.writeln('backbone-adapter-dart: unitFor failed for $norm: $e');
+      if (res is ResolvedUnitResult) {
+        out = res;
+      } else {
+        _analysisErrors[norm] = 'the analyzer returned ${res.runtimeType}';
       }
+    } catch (e) {
+      _analysisErrors[norm] = '$e';
       out = null;
     }
     _units[norm] = out;
@@ -239,6 +283,7 @@ class DartHarvest {
     _works[rel] = w;
     w.result = await unitFor(abs);
     w.unit = w.result?.unit;
+    w.analysisError = _analysisErrors[p.normalize(abs)];
     if (w.unit != null) _collectDecls(w);
     return w;
   }
@@ -274,8 +319,10 @@ class DartHarvest {
       final n = (counts[base] ?? 0) + 1;
       counts[base] = n;
       final fin = n == 1 ? base : '$base@$n';
-      w.decls.add(_Decl(fin, base, primitive, exported,
-          _rangeOfUnit(unit, node) ?? _emptyRange()));
+      final decl = _Decl(fin, base, primitive, exported,
+          _rangeOfUnit(unit, node) ?? _emptyRange());
+      if (node is ClassDeclaration) decl.fields = _classFields(node);
+      w.decls.add(decl);
       _declIndex['${w.rel}#$base'] = 'decl:${w.rel}#$fin';
     }
 
@@ -289,7 +336,9 @@ class DartHarvest {
       }
     }
 
-    void addImport(Map<String, Object?> rec, String? resolvedRel) {
+    void addImport(Map<String, Object?> rec, Element? lib) {
+      if (lib == null) rec['unresolved'] = true;
+      final resolvedRel = resolvedRelOf(lib);
       if (resolvedRel != null && resolvedRel.isNotEmpty) {
         rec['resolved'] = resolvedRel;
         w.resolvedTargets.add(resolvedRel);
@@ -304,13 +353,13 @@ class DartHarvest {
         final uri = d.uri.stringValue ?? '';
         add('import:$uri', 'import', false, d);
         addImport({'range': range, 'specifier': uri},
-            resolvedRelOf(d.libraryImport?.importedLibrary));
+            d.libraryImport?.importedLibrary);
       } else if (d is ExportDirective) {
         final uri = d.uri.stringValue ?? '';
         add('reexport:$uri', 'reexport', false, d);
         addImport(
             {'range': range, 'specifier': uri, 'reexport': true},
-            resolvedRelOf(d.libraryExport?.exportedLibrary));
+            d.libraryExport?.exportedLibrary);
       } else if (d is PartDirective) {
         final uri = d.uri.stringValue ?? '';
         add('part:$uri', 'directive', false, d);
@@ -349,7 +398,14 @@ class DartHarvest {
         final prim =
             m.variables.keyword?.lexeme == 'const' ? 'const' : 'var';
         for (final v in m.variables.variables) {
-          add(v.name.lexeme, prim, !_isPrivate(v.name.lexeme), m);
+          final idx = trackedIndexOf(v.initializer);
+          add(v.name.lexeme, idx >= 0 ? 'node' : prim,
+              !_isPrivate(v.name.lexeme), m);
+          if (idx >= 0) {
+            w.decls.last
+              ..tracked = idx
+              ..trackedCall = _unwrap(v.initializer!);
+          }
         }
       }
     }
@@ -431,6 +487,155 @@ class DartHarvest {
   }
 }
 
+extension on DartHarvest {
+  Map<String, Object?> _exprObj(_FileWork w, AstNode node, String kind,
+      [String? ref]) {
+    final (text, truncated) = _exprText(w.result?.content, node);
+    return {
+      r'$expr': kind,
+      'range': w.rangeOf(node) ?? _emptyRange(),
+      'text': text,
+      if (truncated) 'truncated': true,
+      if (ref != null) 'ref': ref,
+    };
+  }
+
+  /// The props of a tracked call: its named arguments, or its first
+  /// positional argument when it has none. hasProps is false for a call
+  /// without arguments.
+  (Object?, bool) callProps(_FileWork w, Expression call) {
+    final args = _argsOf(call);
+    final named = args.whereType<NamedArgument>().toList();
+    if (named.isNotEmpty) {
+      final out = <String, Object?>{};
+      for (final n in named) {
+        out[_storedKey(n.name.lexeme)] = extract(w, n.argumentExpression);
+      }
+      return (out, true);
+    }
+    if (args.isEmpty) return (null, false);
+    return (extract(w, args.first.argumentExpression), true);
+  }
+
+  Element? _elementOf(Expression e) {
+    if (e is SimpleIdentifier) return e.element;
+    if (e is PrefixedIdentifier) return e.identifier.element;
+    if (e is PropertyAccess) return e.propertyName.element;
+    return null;
+  }
+
+  /// A constant's plain value (string, number, bool or null) as a
+  /// one-element list, or null when it has none.
+  List<Object?>? _constPlain(Element? el) {
+    Element? v = el;
+    if (v is PropertyAccessorElement) v = v.variable;
+    if (v is! VariableElement || !v.isConst) return null;
+    DartObject? value;
+    try {
+      value = v.computeConstantValue();
+    } catch (_) {
+      return null;
+    }
+    if (value == null) return null;
+    if (value.isNull) return [null];
+    final s = value.toStringValue();
+    if (s != null) return [s];
+    final b = value.toBoolValue();
+    if (b != null) return [b];
+    final i = value.toIntValue();
+    if (i != null) return i.abs() > _maxSafeInt ? null : [i];
+    final d = value.toDoubleValue();
+    if (d != null) return [d];
+    return null;
+  }
+
+  String? _constString(Expression key) {
+    final k = _unwrap(key);
+    if (k is SimpleStringLiteral) return k.value;
+    final c = _constPlain(_elementOf(k));
+    final v = c?.first;
+    return v is String ? v : null;
+  }
+
+  /// The props value of expr: plain data where it is a literal or a
+  /// constant, else a `$expr` object.
+  Object? extract(_FileWork w, Expression expr) {
+    final e = _unwrap(expr);
+    Map<String, Object?> obj(String kind, [String? ref]) =>
+        _exprObj(w, e, kind, ref);
+    if (e is SimpleStringLiteral) return e.value;
+    if (e is AdjacentStrings) {
+      if (e.strings.every((s) => s is SimpleStringLiteral)) {
+        return e.strings.map((s) => (s as SimpleStringLiteral).value).join();
+      }
+      return obj('template');
+    }
+    if (e is StringInterpolation) return obj('template');
+    if (e is IntegerLiteral) {
+      final v = e.value;
+      return v == null || v.abs() > _maxSafeInt ? obj('bigint') : v;
+    }
+    if (e is DoubleLiteral) return e.value;
+    if (e is BooleanLiteral) return e.value;
+    if (e is NullLiteral) return null;
+    if (e is PrefixExpression && e.operator.type == TokenType.MINUS) {
+      final o = _unwrap(e.operand);
+      if (o is IntegerLiteral) {
+        final v = o.value;
+        return v == null || v.abs() > _maxSafeInt ? obj('bigint') : -v;
+      }
+      if (o is DoubleLiteral) return -o.value;
+      return obj('other');
+    }
+    if (e is ListLiteral) {
+      return [
+        for (final el in e.elements)
+          if (el is Expression) extract(w, el) else _exprObj(w, el, 'other'),
+      ];
+    }
+    if (e is SetOrMapLiteral) {
+      if (!e.isMap) return obj('other');
+      final out = <String, Object?>{};
+      final dynamic = <Object?>[];
+      for (final el in e.elements) {
+        final key = el is MapLiteralEntry ? _constString(el.key) : null;
+        if (el is MapLiteralEntry && key != null) {
+          out[_storedKey(key)] = extract(w, el.value);
+        } else {
+          dynamic.add(_exprObj(w, el, 'other'));
+        }
+      }
+      if (dynamic.isNotEmpty) out[r'$dynamic'] = dynamic;
+      return out;
+    }
+    if (e is FunctionExpression) return obj('function');
+    final idx = trackedIndexOf(e);
+    if (idx >= 0) {
+      final (props, has) = callProps(w, e);
+      return {
+        ...obj('node'),
+        'constructor': {'list': 'trackedTypes', 'index': idx},
+        if (has) 'props': props,
+      };
+    }
+    if (e is InstanceCreationExpression) {
+      return obj('new', targetDeclId(e.constructorName.element));
+    }
+    if (e is MethodInvocation) {
+      return obj('call', targetDeclId(e.methodName.element));
+    }
+    if (e is FunctionExpressionInvocation) return obj('call');
+    if (e is SimpleIdentifier || e is PrefixedIdentifier || e is PropertyAccess) {
+      final el = _elementOf(e);
+      final plain = _constPlain(el);
+      if (plain != null) return plain.first;
+      final id = targetDeclId(el);
+      return id != null ? obj('ref', id) : obj('other');
+    }
+    return obj('other');
+  }
+}
+
 /// Reference/factory-call collection over one file's resolved AST.
 /// Declaration names are tokens in the analyzer AST, not
 /// SimpleIdentifier nodes, so every visited identifier is a use.
@@ -442,6 +647,90 @@ class _RefVisitor extends GeneralizingAstVisitor<void> {
   final List<Map<String, Object?>> refs = [];
   String? currentFrom;
   int _nextChain = 0;
+
+  /// Props path of the innermost enclosing nested tracked call; null
+  /// outside one (or at the top-level node).
+  List<Object>? _nested;
+
+  /// Accumulated path inside a tracked binding's props; null outside.
+  List<Object>? _propsPath;
+
+  /// Inside a function body within props: the path no longer extends.
+  bool _frozen = false;
+
+  Object? get _fromNested =>
+      (_nested == null || _nested!.isEmpty) ? null : [..._nested!];
+
+  bool get _inProps => _propsPath != null && !_frozen;
+
+  void _scoped(List<Object>? path, List<Object>? nested, bool frozen,
+      void Function() body) {
+    final (pp, ns, fr) = (_propsPath, _nested, _frozen);
+    _propsPath = path;
+    _nested = nested;
+    _frozen = frozen;
+    body();
+    _propsPath = pp;
+    _nested = ns;
+    _frozen = fr;
+  }
+
+  /// A tracked call's callee is not an occurrence; occurrences in its
+  /// arguments belong to the nested node at the current props path.
+  bool _visitTrackedCall(Expression node) {
+    if (harvest.trackedIndexOf(node) < 0) return false;
+    final nested = _inProps ? [..._propsPath!] : _nested;
+    final args = _argsOf(node);
+    final hasNamed = args.any((a) => a is NamedArgument);
+    for (var i = 0; i < args.length; i++) {
+      final a = args[i];
+      if (a is NamedArgument) {
+        final path = _inProps
+            ? [..._propsPath!, _storedKey(a.name.lexeme)]
+            : _propsPath;
+        _scoped(path, nested, _frozen, () => a.argumentExpression.accept(this));
+      } else if (!hasNamed && i == 0) {
+        _scoped(_propsPath, nested, _frozen, () => a.accept(this));
+      } else {
+        _scoped(_propsPath, nested, true, () => a.accept(this));
+      }
+    }
+    return true;
+  }
+
+  @override
+  void visitListLiteral(ListLiteral node) {
+    if (!_inProps) {
+      super.visitListLiteral(node);
+      return;
+    }
+    node.typeArguments?.accept(this);
+    final elements = node.elements;
+    for (var i = 0; i < elements.length; i++) {
+      final el = elements[i];
+      _scoped(el is Expression ? [..._propsPath!, i] : _propsPath, _nested,
+          el is! Expression, () => el.accept(this));
+    }
+  }
+
+  @override
+  void visitSetOrMapLiteral(SetOrMapLiteral node) {
+    if (!_inProps || !node.isMap) {
+      super.visitSetOrMapLiteral(node);
+      return;
+    }
+    node.typeArguments?.accept(this);
+    for (final el in node.elements) {
+      final key = el is MapLiteralEntry ? harvest._constString(el.key) : null;
+      _scoped(key != null ? [..._propsPath!, _storedKey(key)] : _propsPath,
+          _nested, key == null, () => el.accept(this));
+    }
+  }
+
+  @override
+  void visitFunctionExpression(FunctionExpression node) {
+    _scoped(_propsPath, _nested, true, () => super.visitFunctionExpression(node));
+  }
 
   void _record(SimpleIdentifier id, String via, int chain, int index) {
     final from = currentFrom;
@@ -455,7 +744,7 @@ class _RefVisitor extends GeneralizingAstVisitor<void> {
     if (to == null) return;
     refs.add({
       'from': from,
-      'fromNested': null,
+      'fromNested': _fromNested,
       'to': to,
       'range': work.rangeOf(id) ?? harvest._emptyRange(),
       'via': via,
@@ -503,6 +792,7 @@ class _RefVisitor extends GeneralizingAstVisitor<void> {
 
   @override
   void visitMethodInvocation(MethodInvocation node) {
+    if (_visitTrackedCall(node)) return;
     final target = node.target;
     if (target == null) {
       _record(node.methodName, 'call', _nextChain++, 0);
@@ -538,6 +828,7 @@ class _RefVisitor extends GeneralizingAstVisitor<void> {
 
   @override
   void visitFunctionExpressionInvocation(FunctionExpressionInvocation node) {
+    if (_visitTrackedCall(node)) return;
     _visitCalleeChain(node.function, 'call');
     for (final a in node.argumentList.arguments) {
       a.accept(this);
@@ -562,7 +853,7 @@ class _RefVisitor extends GeneralizingAstVisitor<void> {
     }
     refs.add({
       'from': from,
-      'fromNested': null,
+      'fromNested': _fromNested,
       'to': to,
       'range': range,
       'via': via,
@@ -573,6 +864,7 @@ class _RefVisitor extends GeneralizingAstVisitor<void> {
 
   @override
   void visitInstanceCreationExpression(InstanceCreationExpression node) {
+    if (_visitTrackedCall(node)) return;
     final cn = node.constructorName;
     final ctorName = cn.name;
     if (ctorName != null) {
@@ -609,9 +901,11 @@ class _RefVisitor extends GeneralizingAstVisitor<void> {
       final vars = node.variables.variables;
       for (var i = 0; i < vars.length; i++) {
         final name = i < decls.length ? decls[i].baseName : vars[i].name.lexeme;
+        final tracked = i < decls.length && decls[i].tracked >= 0;
         final prev = currentFrom;
         currentFrom = name;
-        vars[i].accept(this);
+        _scoped(tracked ? <Object>[] : null, null, false,
+            () => vars[i].accept(this));
         currentFrom = prev;
       }
       return;
@@ -627,6 +921,9 @@ class _RefVisitor extends GeneralizingAstVisitor<void> {
 /// Runs one harvest request and returns NDJSON records in order:
 /// packages, units, files (emit order), diagnostics, end.
 Future<List<Map<String, Object?>>> harvestDart(HarvestRequest req) async {
+  if (findDartSdkPath() == null) {
+    throw StateError('no Dart SDK found: put dart on PATH or set DART_SDK');
+  }
   final h = DartHarvest(req);
   final sortedScope = [...req.scope]..sort();
   final emitSet = req.emit.toSet();
@@ -733,6 +1030,15 @@ Future<List<Map<String, Object?>>> harvestDart(HarvestRequest req) async {
       }
       refs = visitor.refs;
     }
+    for (final d in w.decls) {
+      final call = d.trackedCall;
+      if (call != null) {
+        final (props, has) = h.callProps(w, call);
+        d
+          ..props = props
+          ..hasProps = has;
+      }
+    }
     out.add({
       'record': 'file',
       'path': rel,
@@ -744,6 +1050,14 @@ Future<List<Map<String, Object?>>> harvestDart(HarvestRequest req) async {
       'unsupported': <Object?>[],
     });
 
+    if (emitSet.contains(rel) && w.analysisError != null) {
+      diagnostics.add({
+        'record': 'diagnostic',
+        'id': 'backbone/dart/analysis-failed',
+        'path': rel,
+        'detail': w.analysisError,
+      });
+    }
     if (emitSet.contains(rel) && w.result != null) {
       for (final e in w.result!.diagnostics) {
         if (!e.diagnosticCode.runtimeType.toString().contains('Scanner')) {
@@ -762,7 +1076,7 @@ Future<List<Map<String, Object?>>> harvestDart(HarvestRequest req) async {
         }
         diagnostics.add({
           'record': 'diagnostic',
-          'id': 'backbone/dart/${e.diagnosticCode.name}',
+          'id': 'backbone/dart/${e.diagnosticCode.lowerCaseName}',
           'path': rel,
           'range': range,
           'syntax': true,
@@ -772,7 +1086,7 @@ Future<List<Map<String, Object?>>> harvestDart(HarvestRequest req) async {
       for (final imp in w.imports) {
         final spec = imp['specifier'] as String? ?? '';
         if (spec.isEmpty || spec.startsWith('dart:')) continue;
-        if (imp['resolved'] == null) {
+        if (imp['unresolved'] == true) {
           diagnostics.add({
             'record': 'diagnostic',
             'id': 'backbone/harvest/dependency-missing',

@@ -5,9 +5,10 @@ import (
 	"go/types"
 
 	"github.com/huseyinonalcom/hoc-backbone/adapters/go/internal/protocol"
+	"github.com/huseyinonalcom/hoc-backbone/adapters/go/internal/protocol/esc"
 )
 
-// Reference collection (§6.5, §10.4 resolution rules 1-4). Only
+// Reference collection. Only
 // occurrences resolving to a scoped declaration are recorded; the kernel
 // applies the eligibility filter, chain rule, and helper following.
 
@@ -177,8 +178,8 @@ func (w *refWalker) targetFor(obj types.Object) string {
 
 // rule3Member resolves a selector occurrence V.F (or V[i].F, V[k].F
 // with a constant index) to the like-named member of the
-// package-level var V (§10.4 rule 3). The index segments are part of
-// the member name (§9.3), so slice/map elements never collide.
+// package-level var V. The index segments are part of
+// the member name, so slice/map elements never collide.
 func (w *refWalker) rule3Member(x ast.Expr, field string) string {
 	root := x
 	var segs []string // index segments, innermost first
@@ -189,7 +190,7 @@ func (w *refWalker) rule3Member(x ast.Expr, field string) string {
 			if !ok {
 				return ""
 			}
-			segs = append(segs, "["+protocol.EscMemberKey(key)+"]")
+			segs = append(segs, "["+esc.Esc(key, protocol.ReservedMemberKey)+"]")
 			root = t.X
 		case *ast.SelectorExpr, *ast.IndexListExpr:
 			// Only a plain var (through constant indexes) names a
@@ -212,11 +213,11 @@ done:
 	if work == nil {
 		return ""
 	}
-	name := protocol.EscSegment(id.Name)
+	name := esc.Esc(id.Name, protocol.ReservedSegment)
 	for i := len(segs) - 1; i >= 0; i-- {
 		name += segs[i]
 	}
-	name += "." + protocol.EscMemberKey(field)
+	name += "." + esc.Esc(field, protocol.ReservedMemberKey)
 	if m, ok := w.fs.h.memberIndex[work.id+"\x00"+name]; ok {
 		return m.id
 	}
@@ -263,7 +264,7 @@ func (w *refWalker) walkExpr(e ast.Expr, ctx refCtx, spine *chainState) {
 	case *ast.FuncLit:
 		w.walkFuncLit(c, ctx)
 	case *ast.IndexExpr:
-		// An index ends a property-access chain (§10.4). In callee
+		// An index ends a property-access chain. In callee
 		// position the whole form is dynamic: record nothing.
 		inner := ctx
 		if ctx.inFun {
@@ -301,9 +302,9 @@ func (w *refWalker) walkExpr(e ast.Expr, ctx refCtx, spine *chainState) {
 
 func (w *refWalker) walkCall(c *ast.CallExpr, ctx refCtx) {
 	if _, _, isCtor := w.fs.matchConstructor(c); isCtor {
-		// The defining constructor's callee is not an occurrence
-		// (§10.4 exclusions). In a props region, occurrences in the
-		// arguments belong to the nested node at this path (§10.3).
+		// The defining constructor's callee is not an occurrence.
+		// In a props region, occurrences in the
+		// arguments belong to the nested node at this path.
 		inner := ctx
 		if ctx.propsPath != nil && !ctx.frozen {
 			inner.nested = append([]any(nil), ctx.propsPath...)
@@ -383,7 +384,7 @@ func (w *refWalker) walkFuncLit(lit *ast.FuncLit, ctx refCtx) {
 	inner.frozen = true
 	inner.inFun = false
 	// propsPath frozen: occurrences in the body keep the enclosing
-	// nested path (§10.3) but no longer extend it.
+	// nested path but no longer extend it.
 	w.walkStmts(lit.Body.List, inner)
 }
 

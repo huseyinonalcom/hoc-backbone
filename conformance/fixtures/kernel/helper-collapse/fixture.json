@@ -1,5 +1,4 @@
 {
   "id": "helper-collapse",
-  "spec": "§10.5",
-  "note": "Files verbatim from §10.5. Cold goldens pin the collapsed edges (A->B direct+indirect merged, C->B indirect). Warm areas replay the §24 edits (H1 calls B directly; helpers deleted) and compare against cold runs of the same final trees."
+  "note": "Cold goldens pin the collapsed edges (A->B direct+indirect merged, C->B indirect). Warm areas replay the edits (H1 calls B directly; helpers deleted; a new package D in scope; a.go re-saved unchanged) and compare against cold runs of the same final trees."
 }

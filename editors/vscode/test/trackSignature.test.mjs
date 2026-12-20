@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { deriveNodeTypeName, findNodeTypesInsert } =
-  require("../out/trackSignatureCore.js");
+const { deriveNodeTypeName } = require("../out/deriveNodeTypeName.js");
+const { findNodeTypesInsert } = require("../out/trackSignatureCore.js");
 
 test("deriveNodeTypeName strips pointer, package and generics", () => {
   assert.equal(deriveNodeTypeName("*example.com/fix.Widget"), "Widget");

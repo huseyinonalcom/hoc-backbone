@@ -1,5 +1,4 @@
 {
   "id": "exit-code-precedence",
-  "spec": "§16.3",
-  "note": "Exit-code precedence is unit-tested in internal/exitcode and internal/lifecycle (TestSeverityRestrictedAndUnknown exercises the usage/stale paths end to end); see the roadmap §24 entry."
+  "note": "Exit-code precedence is unit-tested in internal/pipeline/check (TestSeverityRestrictedAndUnknown exercises the usage/stale paths end to end)."
 }

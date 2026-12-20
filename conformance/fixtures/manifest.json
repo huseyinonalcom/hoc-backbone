@@ -5,7 +5,6 @@
       "id": "empty-config",
       "dir": "kernel/empty-config",
       "profile": "kernel",
-      "spec": "§2.3, §3.7",
       "status": "implemented",
       "command": ["check"],
       "files": [
@@ -25,30 +24,9 @@
       }
     },
     {
-      "id": "empty-config-prep",
-      "dir": "kernel/empty-config",
-      "profile": "kernel",
-      "spec": "§2.3, §3.7, §16.2",
-      "status": "implemented",
-      "command": ["prep"],
-      "files": [
-        "conformance/fixtures/kernel/empty-config/fixture.json",
-        "conformance/fixtures/kernel/empty-config/README.md"
-      ],
-      "expect": {
-        "exitCode": 0,
-        "stdout": "",
-        "note": true,
-        "artifacts": [
-          { "path": ".backbone/artifacts/eval/evaluation.json", "golden": "expected/prep-evaluation.json" }
-        ]
-      }
-    },
-    {
       "id": "empty-config-report",
       "dir": "kernel/empty-config",
       "profile": "kernel",
-      "spec": "§2.3, §3.7, §16.2",
       "status": "implemented",
       "command": ["report"],
       "files": [
@@ -69,7 +47,6 @@
       "id": "empty-config-ir",
       "dir": "kernel/empty-config",
       "profile": "kernel",
-      "spec": "§2.3, §3.7, §16.2",
       "status": "implemented",
       "command": ["ir"],
       "files": [
@@ -90,7 +67,6 @@
       "id": "empty-config-ignore-list",
       "dir": "kernel/empty-config",
       "profile": "kernel",
-      "spec": "§2.3, §3.7, §14.5, §16.2",
       "status": "implemented",
       "command": ["ignore", "list"],
       "files": [
@@ -110,7 +86,6 @@
       "id": "no-rules-no-results",
       "dir": "kernel/no-rules",
       "profile": "kernel",
-      "spec": "§24",
       "status": "implemented",
       "command": ["check"],
       "requires": "ts",
@@ -136,7 +111,6 @@
       "id": "helper-collapse",
       "dir": "kernel/helper-collapse",
       "profile": "kernel",
-      "spec": "§10.5",
       "status": "implemented",
       "command": ["check"],
       "files": [
@@ -163,7 +137,6 @@
       "id": "helper-collapse-warm-edit",
       "dir": "kernel/helper-collapse",
       "profile": "kernel",
-      "spec": "§24, §23",
       "status": "implemented",
       "command": ["check"],
       "files": [
@@ -188,10 +161,65 @@
       }
     },
     {
+      "id": "helper-collapse-warm-add",
+      "dir": "kernel/helper-collapse",
+      "profile": "kernel",
+      "status": "implemented",
+      "command": ["check"],
+      "warmDir": "warm-add",
+      "files": [
+        "conformance/fixtures/kernel/helper-collapse/backbone.config.mts",
+        "conformance/fixtures/kernel/helper-collapse/go.mod",
+        "conformance/fixtures/kernel/helper-collapse/internal/define/define.go",
+        "conformance/fixtures/kernel/helper-collapse/internal/b/b.go",
+        "conformance/fixtures/kernel/helper-collapse/internal/helpers/helpers.go",
+        "conformance/fixtures/kernel/helper-collapse/internal/a/a.go",
+        "conformance/fixtures/kernel/helper-collapse/internal/c/c.go",
+        "conformance/fixtures/kernel/helper-collapse/warm-add/internal/d/d.go"
+      ],
+      "expect": {
+        "exitCode": 0,
+        "stdout": "",
+        "warm": true,
+        "artifacts": [
+          { "path": ".backbone/artifacts/ir/ir.json", "golden": "expected/ir.json" },
+          { "path": ".backbone/artifacts/graph/graph.json", "golden": "expected/graph.json" },
+          { "path": ".backbone/artifacts/eval/evaluation.json", "golden": "expected/evaluation.json" }
+        ]
+      }
+    },
+    {
+      "id": "helper-collapse-warm-resave",
+      "dir": "kernel/helper-collapse",
+      "profile": "kernel",
+      "status": "implemented",
+      "command": ["check"],
+      "warmDir": "warm-resave",
+      "files": [
+        "conformance/fixtures/kernel/helper-collapse/backbone.config.mts",
+        "conformance/fixtures/kernel/helper-collapse/go.mod",
+        "conformance/fixtures/kernel/helper-collapse/internal/define/define.go",
+        "conformance/fixtures/kernel/helper-collapse/internal/b/b.go",
+        "conformance/fixtures/kernel/helper-collapse/internal/helpers/helpers.go",
+        "conformance/fixtures/kernel/helper-collapse/internal/a/a.go",
+        "conformance/fixtures/kernel/helper-collapse/internal/c/c.go",
+        "conformance/fixtures/kernel/helper-collapse/warm-resave/internal/a/a.go"
+      ],
+      "expect": {
+        "exitCode": 0,
+        "stdout": "",
+        "warm": true,
+        "artifacts": [
+          { "path": ".backbone/artifacts/ir/ir.json", "golden": "expected/ir.json" },
+          { "path": ".backbone/artifacts/graph/graph.json", "golden": "expected/graph.json" },
+          { "path": ".backbone/artifacts/eval/evaluation.json", "golden": "expected/evaluation.json" }
+        ]
+      }
+    },
+    {
       "id": "helper-collapse-warm-delete",
       "dir": "kernel/helper-collapse",
       "profile": "kernel",
-      "spec": "§24, §23",
       "status": "implemented",
       "command": ["check"],
       "warmDelete": ["internal/helpers/helpers.go"],
@@ -216,10 +244,77 @@
       }
     },
     {
+      "id": "reserved-id-rule",
+      "dir": "kernel/reserved-id-rule",
+      "profile": "kernel",
+      "status": "implemented",
+      "command": ["check"],
+      "files": [
+        "conformance/fixtures/kernel/reserved-id-rule/backbone.config.mts",
+        "conformance/fixtures/kernel/reserved-id-rule/fixture.json"
+      ],
+      "expect": {
+        "exitCode": 2,
+        "stdout": "",
+        "stderrContains": "rule id \"backbone\" uses a reserved first segment",
+        "absent": [".backbone/artifacts/ir/ir.json"]
+      }
+    },
+    {
+      "id": "reserved-id-directory",
+      "dir": "kernel/reserved-id-directory",
+      "profile": "kernel",
+      "status": "implemented",
+      "command": ["check"],
+      "files": [
+        "conformance/fixtures/kernel/reserved-id-directory/backbone.config.mts",
+        "conformance/fixtures/kernel/reserved-id-directory/fixture.json"
+      ],
+      "expect": {
+        "exitCode": 2,
+        "stdout": "",
+        "stderrContains": "directory entry id \"backbone\" uses a reserved first segment",
+        "absent": [".backbone/artifacts/ir/ir.json"]
+      }
+    },
+    {
+      "id": "reserved-id-ignore",
+      "dir": "kernel/reserved-id-ignore",
+      "profile": "kernel",
+      "status": "implemented",
+      "command": ["check"],
+      "files": [
+        "conformance/fixtures/kernel/reserved-id-ignore/backbone.config.mts",
+        "conformance/fixtures/kernel/reserved-id-ignore/fixture.json"
+      ],
+      "expect": {
+        "exitCode": 2,
+        "stdout": "",
+        "stderrContains": "ignore entry id \"backbone\" uses a reserved first segment",
+        "absent": [".backbone/artifacts/ir/ir.json"]
+      }
+    },
+    {
+      "id": "reserved-id-generator",
+      "dir": "kernel/reserved-id-generator",
+      "profile": "kernel",
+      "status": "implemented",
+      "command": ["check"],
+      "files": [
+        "conformance/fixtures/kernel/reserved-id-generator/backbone.config.mts",
+        "conformance/fixtures/kernel/reserved-id-generator/fixture.json"
+      ],
+      "expect": {
+        "exitCode": 2,
+        "stdout": "",
+        "stderrContains": "generator id \"backbone\" uses a reserved first segment",
+        "absent": [".backbone/artifacts/ir/ir.json"]
+      }
+    },
+    {
       "id": "tool-error-cleanup",
       "dir": "kernel/tool-error",
       "profile": "kernel",
-      "spec": "§15.2",
       "status": "implemented",
       "command": ["check", "--severity", "backbone/kernel-fault=off"],
       "files": [
@@ -249,7 +344,6 @@
       "id": "exit-code-precedence",
       "dir": "kernel/exit-codes",
       "profile": "kernel",
-      "spec": "§16.3",
       "status": "fixture-only",
       "command": ["check"],
       "files": [
@@ -264,7 +358,6 @@
       "id": "ts-harvest",
       "dir": "adapter/ts-harvest",
       "profile": "adapter",
-      "spec": "§6.5, Appendix A.6",
       "status": "implemented-adapter",
       "requires": "ts",
       "command": ["ts", "harvest"],
@@ -282,7 +375,6 @@
       "id": "emit-independence",
       "dir": "adapter/emit-independence",
       "profile": "adapter",
-      "spec": "§6.5",
       "status": "implemented-emit",
       "requires": "ts",
       "command": ["ts", "harvest"],
@@ -302,7 +394,6 @@
       "id": "lsp-startup",
       "dir": "lsp/startup",
       "profile": "lsp",
-      "spec": "§22.3",
       "status": "implemented-lsp",
       "command": ["lsp"],
       "files": [
@@ -322,7 +413,6 @@
       "id": "dart-catalog",
       "dir": "adapter/dart-catalog",
       "profile": "adapter",
-      "spec": "Part III catalogs",
       "status": "implemented-adapter",
       "requires": "dart",
       "command": ["dart", "harvest"],
@@ -341,7 +431,6 @@
       "id": "go-callables",
       "dir": "adapter/go-callables",
       "profile": "adapter",
-      "spec": "§7.2 R4, §10.3, §10.4",
       "status": "implemented-adapter",
       "command": ["go", "harvest"],
       "files": [
@@ -360,7 +449,6 @@
       "id": "ts-callables",
       "dir": "adapter/ts-callables",
       "profile": "adapter",
-      "spec": "§7.2 R1–R4, §7.3, §10.3, §10.4",
       "status": "implemented-adapter",
       "requires": "ts",
       "command": ["ts", "harvest"],
@@ -380,7 +468,6 @@
       "id": "dart-callables",
       "dir": "adapter/dart-callables",
       "profile": "adapter",
-      "spec": "§9.5, §7.2 R4, §10.3, §10.4",
       "status": "implemented-adapter",
       "requires": "dart",
       "command": ["dart", "harvest"],
@@ -400,7 +487,6 @@
       "id": "callable-rules-go",
       "dir": "kernel/callable-rules-go",
       "profile": "kernel",
-      "spec": "§7.2 R4, §10.3, §13.3",
       "status": "implemented",
       "command": ["check"],
       "files": [
@@ -425,7 +511,6 @@
       "id": "callable-rules-ts",
       "dir": "kernel/callable-rules-ts",
       "profile": "kernel",
-      "spec": "§6.6, §7.2 R4, §10.3, §13.3",
       "status": "implemented",
       "requires": "ts",
       "command": ["check"],
@@ -449,7 +534,6 @@
       "id": "callable-rules-dart",
       "dir": "kernel/callable-rules-dart",
       "profile": "kernel",
-      "spec": "§7.5, §7.2 R4, §10.3, §13.3",
       "status": "implemented",
       "requires": "dart",
       "command": ["check"],
@@ -472,7 +556,6 @@
       "id": "callable-crossfile-go",
       "dir": "kernel/callable-crossfile-go",
       "profile": "kernel",
-      "spec": "§7.5, §23, §24",
       "status": "implemented",
       "command": ["check"],
       "files": [
@@ -498,7 +581,6 @@
       "id": "callable-crossfile-ts",
       "dir": "kernel/callable-crossfile-ts",
       "profile": "kernel",
-      "spec": "§6.6, §23, §24",
       "status": "implemented",
       "requires": "ts",
       "command": ["check"],
@@ -524,7 +606,6 @@
       "id": "callable-crossfile-dart",
       "dir": "kernel/callable-crossfile-dart",
       "profile": "kernel",
-      "spec": "§9.5, §23, §24",
       "status": "implemented",
       "requires": "dart",
       "command": ["check"],
@@ -544,23 +625,6 @@
           { "path": ".backbone/artifacts/ir/ir.json", "golden": "expected/ir.json" },
           { "path": ".backbone/artifacts/eval/evaluation.json", "golden": "expected/evaluation.json" }
         ]
-      }
-    },
-    {
-      "id": "runtime-call-effect",
-      "dir": "runtime/call-effect",
-      "profile": "runtime",
-      "spec": "RT4, RT5, RT6",
-      "status": "implemented-runtime",
-      "command": ["node", "scenario-runner.mjs"],
-      "files": [
-        "conformance/fixtures/runtime/call-effect/fixture.json",
-        "conformance/fixtures/runtime/call-effect/scenario.json",
-        "conformance/fixtures/runtime/call-effect/expected.json"
-      ],
-      "expect": {
-        "exitCode": 0,
-        "stdout": ""
       }
     }
   ]
