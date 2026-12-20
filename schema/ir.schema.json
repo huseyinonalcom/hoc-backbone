@@ -66,6 +66,12 @@
         "exported": {
           "type": "boolean"
         },
+        "fields": {
+          "items": {
+            "$ref": "#/$defs/Field"
+          },
+          "type": "array"
+        },
         "id": {
           "type": "string"
         },
@@ -218,6 +224,31 @@
       "required": [
         "class",
         "id"
+      ],
+      "type": "object"
+    },
+    "Field": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "optional": {
+          "type": "boolean"
+        },
+        "tags": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "type"
       ],
       "type": "object"
     },
@@ -515,7 +546,6 @@
         },
         "stage": {
           "enum": [
-            "hooks",
             "final"
           ],
           "type": "string"

@@ -32,7 +32,7 @@ function fakeExtension(t) {
     fs.rmSync(storage, { recursive: true, force: true });
   });
   writeTree(extRoot, {
-    [`bin/${TARGET}/backbone${EXT}`]: "kernel",
+    [`bin/${TARGET}/backbone-server${EXT}`]: "kernel",
     [`bin/${TARGET}/adapter-bridge${EXT}`]: "bridge",
     [`sources/${TARGET}/adapters/go/go.mod`]: "module fake\n",
     [`sources/${TARGET}/adapters/go/cmd/backbone-adapter-go/main.go`]:
@@ -109,7 +109,7 @@ test("builds all needed adapters beside the kernel, bridge not under adapters/",
     baseOpts(extRoot, storage, runner)
   );
   const serverRoot = path.join(storage, "backbone");
-  assert.equal(serverPath, path.join(serverRoot, `backbone${EXT}`));
+  assert.equal(serverPath, path.join(serverRoot, `backbone-server${EXT}`));
   assert.ok(fs.existsSync(serverPath), "kernel copied");
   assert.ok(
     fs.existsSync(path.join(serverRoot, `adapter-bridge${EXT}`)),
@@ -160,13 +160,13 @@ test("updated bundled kernel/bridge refresh the storage copies (same version)", 
   const { runner } = fakeRunner(state);
   await ensureServerTree(baseOpts(extRoot, storage, runner));
   const serverRoot = path.join(storage, "backbone");
-  const kernelDest = path.join(serverRoot, `backbone${EXT}`);
+  const kernelDest = path.join(serverRoot, `backbone-server${EXT}`);
   const bridgeDest = path.join(serverRoot, `adapter-bridge${EXT}`);
   assert.equal(fs.readFileSync(kernelDest, "utf8"), "kernel");
 
   // Simulate an extension update at the same version: bundled
   // binaries change, storage copies must follow.
-  fs.writeFileSync(path.join(extRoot, `bin/${TARGET}/backbone${EXT}`), "kernel-v2");
+  fs.writeFileSync(path.join(extRoot, `bin/${TARGET}/backbone-server${EXT}`), "kernel-v2");
   fs.writeFileSync(path.join(extRoot, `bin/${TARGET}/adapter-bridge${EXT}`), "bridge-v2");
   await ensureServerTree(baseOpts(extRoot, storage, runner));
   assert.equal(fs.readFileSync(kernelDest, "utf8"), "kernel-v2");
@@ -212,7 +212,7 @@ test("changed bundled adapter sources rebuild at the same version", async (t) =>
   }
 });
 
-test("locked storage kernel falls back to backbone-next beside the bridge", async (t) => {
+test("locked storage kernel falls back to backbone-server-next beside the bridge", async (t) => {
   const { extRoot, storage } = fakeExtension(t);
   const state = {};
   const { runner } = fakeRunner(state);
@@ -222,13 +222,13 @@ test("locked storage kernel falls back to backbone-next beside the bridge", asyn
   // locks it on Windows) by replacing the copy with a directory,
   // and ship a new bundled kernel at the same version.
   const serverRoot = path.join(storage, "backbone");
-  const kernelDest = path.join(serverRoot, `backbone${EXT}`);
+  const kernelDest = path.join(serverRoot, `backbone-server${EXT}`);
   fs.rmSync(kernelDest, { force: true });
   fs.mkdirSync(kernelDest);
-  fs.writeFileSync(path.join(extRoot, `bin/${TARGET}/backbone${EXT}`), "kernel-v2");
+  fs.writeFileSync(path.join(extRoot, `bin/${TARGET}/backbone-server${EXT}`), "kernel-v2");
 
   const { serverPath } = await ensureServerTree(baseOpts(extRoot, storage, runner));
-  const nextPath = path.join(serverRoot, `backbone-next${EXT}`);
+  const nextPath = path.join(serverRoot, `backbone-server-next${EXT}`);
   assert.equal(serverPath, nextPath, "launches the fallback copy");
   assert.equal(fs.readFileSync(nextPath, "utf8"), "kernel-v2");
   // Bridge still lands beside the fallback kernel's directory.
@@ -320,4 +320,16 @@ test("failed build is remembered until retry; toolchain change rebuilds", async 
   r = byLang(fifth.results);
   assert.equal(r.go.status, "built");
   assert.equal(r.go.toolchain, "fake-go-2");
+});
+
+test("a run that needs no adapters keeps earlier builds cached", async (t) => {
+  const { extRoot, storage } = fakeExtension(t);
+  const { runner, calls } = fakeRunner({});
+  await ensureServerTree(baseOpts(extRoot, storage, runner, { needed: { go: true, ts: false, dart: false } }));
+  const none = await ensureServerTree(baseOpts(extRoot, storage, runner, { needed: { go: false, ts: false, dart: false } }));
+  assert.equal(byLang(none.results).go.status, "not-needed");
+  const before = calls.length;
+  const again = await ensureServerTree(baseOpts(extRoot, storage, runner, { needed: { go: true, ts: false, dart: false } }));
+  assert.equal(byLang(again.results).go.status, "cached");
+  assert.equal(calls.length, before, "no rebuild");
 });

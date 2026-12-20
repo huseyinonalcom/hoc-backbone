@@ -5,8 +5,8 @@
 // Per target the VSIX carries:
 //
 //   bin/<platform>-<arch>/
-//     backbone[.exe]          kernel (cross-compiled)
-//     adapter-bridge[.exe]    bridge, beside the kernel (cross-compiled)
+//     backbone-server[.exe]   language server (cross-compiled)
+//     adapter-bridge[.exe]    bridge, beside the server (cross-compiled)
 //     adapters/               empty; adapter payloads are built here
 //                               on the client (see src/clientBuild.ts)
 //
@@ -18,9 +18,9 @@
 //     node_modules/           typescript compiler + @types/node for
 //                               the client-side TS build
 //
-// Packaging builds ONLY the kernel and bridge. Adapter binaries are
+// Packaging builds ONLY the server and bridge. Adapter binaries are
 // never built here, so packaging does not fail when adapter binaries
-// or toolchains (go/node/dart beyond the kernel build) are missing
+// or toolchains (go/node/dart beyond the server build) are missing
 // or stale on the packaging machine; missing vendored dependencies
 // warn loudly instead.
 "use strict";
@@ -83,7 +83,7 @@ function firstExisting(candidates) {
 // Stages the typescript native platform package for one target beside
 // the shim in tsDst. A local root install carries only the host
 // platform package, so cross targets fetch the pinned version with
-// `npm pack` (the same fallback scripts/build-binaries.mjs uses);
+// `npm pack`;
 // that is what lets any host build every target. Returns false when
 // neither source works.
 function stagePlatformPkg(pkgName, repoRoot, tsDst) {
@@ -234,7 +234,7 @@ function buildOne(platform, arch) {
   // packaging so they never leak into the VSIX.
   fs.rmSync(outDir, { recursive: true, force: true });
   fs.mkdirSync(outDir, { recursive: true });
-  const out = path.join(outDir, `backbone${exe}`);
+  const out = path.join(outDir, `backbone-server${exe}`);
   console.log(`building ${platform}-${arch} -> ${path.relative(repoRoot, out)}`);
   // Go requires GOTMPDIR to already exist; tests mkdir .gotmp, a fresh
   // checkout does not, so packaging creates it before go build.
@@ -250,7 +250,7 @@ function buildOne(platform, arch) {
     GOTMPDIR: goTmp,
     GOCACHE: goCache,
   };
-  goBuild(repoRoot, out, "./cmd/backbone", env);
+  goBuild(repoRoot, out, "./cmd/backbone-server", env);
   goBuild(
     repoRoot,
     path.join(outDir, `adapter-bridge${exe}`),

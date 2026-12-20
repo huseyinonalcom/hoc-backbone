@@ -7,24 +7,21 @@ import (
 	"go/token"
 	"go/types"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 
 	"golang.org/x/tools/go/packages"
 
+	"github.com/huseyinonalcom/hoc-backbone/adapters/go/internal/normpath"
 	"github.com/huseyinonalcom/hoc-backbone/adapters/go/internal/protocol"
+	"github.com/huseyinonalcom/hoc-backbone/adapters/go/internal/protocol/declid"
+	"github.com/huseyinonalcom/hoc-backbone/adapters/go/internal/protocol/esc"
 )
-
-func goVersionOutput() (string, error) {
-	out, err := exec.Command("go", "version").Output()
-	return string(out), err
-}
 
 // buildFile is harvest phase 1 for one scoped file: declarations only.
 // Props and references run in phase 2 (finishFile) once every file's
-// declarations exist, so cross-file references resolve (§6.5).
+// declarations exist, so cross-file references resolve.
 func (h *harvester) buildFile(pkg *packages.Package, sf FileInput) {
 	fs := &fileState{
 		h:               h,
@@ -39,7 +36,7 @@ func (h *harvester) buildFile(pkg *packages.Package, sf FileInput) {
 	var syntaxFile *ast.File
 	for _, syn := range pkg.Syntax {
 		f := pkg.Fset.File(syn.Pos())
-		if f != nil && normPath(f.Name()) == normPath(sf.Abs) {
+		if f != nil && normpath.Norm(f.Name()) == normpath.Norm(sf.Abs) {
 			syntaxFile = syn
 			fs.fset = pkg.Fset
 			break
@@ -66,7 +63,7 @@ func declKey(absFile string, offset int) string {
 }
 
 func (fs *fileState) finalName(raw string) string {
-	// raw is already escaped structural form; dedupe with @k (§9.3).
+	// raw is already escaped structural form; dedupe with @k.
 	if fs.nameCounts == nil {
 		fs.nameCounts = map[string]int{}
 	}
@@ -88,7 +85,7 @@ func (fs *fileState) addDecl(w *declWork) {
 		abs = tf.Name()
 		offset = tf.Offset(w.namePos)
 	}
-	w.id = protocol.DeclID(fs.input.Rel, w.rec.Name)
+	w.id = declid.Of(fs.input.Rel, w.rec.Name)
 	fs.decls = append(fs.decls, w)
 	fs.byName[w.rec.Name] = w
 	fs.byPos[w.namePos] = w
@@ -127,7 +124,7 @@ func (fs *fileState) buildDecls() {
 }
 
 func (fs *fileState) specRange(gen *ast.GenDecl, spec ast.Node) protocol.Range {
-	if gen.Lparen == 0 { // single unparenthesised spec: whole GenDecl range (§9.4)
+	if gen.Lparen == 0 { // single unparenthesised spec: whole GenDecl range
 		return fs.rangeOf(gen.Pos(), gen.End())
 	}
 	return fs.rangeOf(spec.Pos(), spec.End())
@@ -136,14 +133,14 @@ func (fs *fileState) specRange(gen *ast.GenDecl, spec ast.Node) protocol.Range {
 func (fs *fileState) funcDecl(d *ast.FuncDecl) {
 	w := &declWork{
 		trackedIdx: -1,
-		namePos: d.Name.NamePos,
-		endPos:  d.End(),
-		spec:    d,
+		namePos:    d.Name.NamePos,
+		endPos:     d.End(),
+		spec:       d,
 	}
 	var rawName string
 	if d.Recv == nil || len(d.Recv.List) == 0 {
 		rawName = d.Name.Name
-		// §7.4: func init() is the init category (§9.3: init@2, …).
+		// Func init() is the init category.
 		if d.Name.Name == "init" {
 			w.rec.Primitive = "init"
 		} else {
@@ -156,12 +153,12 @@ func (fs *fileState) funcDecl(d *ast.FuncDecl) {
 		w.rec.Primitive = "method"
 		w.rec.Exported = ast.IsExported(d.Name.Name)
 	}
-	w.rec.Name = protocol.EscSegment(rawName)
+	w.rec.Name = esc.Esc(rawName, protocol.ReservedSegment)
 	// Method names: receiver part and method part are separate segments
 	// joined by a structural dot; escape each part.
 	if d.Recv != nil && len(d.Recv.List) > 0 {
 		base := receiverBaseName(d.Recv.List[0].Type)
-		w.rec.Name = protocol.EscSegment(base) + "." + protocol.EscSegment(d.Name.Name)
+		w.rec.Name = esc.Esc(base, protocol.ReservedSegment) + "." + esc.Esc(d.Name.Name, protocol.ReservedSegment)
 	}
 	w.rec.Range = fs.rangeOf(d.Pos(), d.End())
 	fs.addDecl(w)
@@ -185,17 +182,17 @@ func receiverBaseName(expr ast.Expr) string {
 
 func (fs *fileState) importDecl(gen *ast.GenDecl, spec *ast.ImportSpec) {
 	p, _ := strconv.Unquote(spec.Path.Value)
-	name := "import:" + protocol.EscSegment(p)
+	name := "import:" + esc.Esc(p, protocol.ReservedSegment)
 	w := &declWork{
 		trackedIdx: -1,
-		namePos: spec.Pos(),
-		endPos:  spec.End(),
-		spec:    spec,
+		namePos:    spec.Pos(),
+		endPos:     spec.End(),
+		spec:       spec,
 	}
 	w.rec.Name = name
 	w.rec.Primitive = "import"
 	w.rec.Exported = false
-	// §9.4: a single unparenthesised spec takes the whole GenDecl
+	// A single unparenthesised spec takes the whole GenDecl
 	// range (including the import keyword).
 	w.rec.Range = fs.specRange(gen, spec)
 	fs.addDecl(w)
@@ -204,11 +201,11 @@ func (fs *fileState) importDecl(gen *ast.GenDecl, spec *ast.ImportSpec) {
 func (fs *fileState) typeDecl(gen *ast.GenDecl, spec *ast.TypeSpec) {
 	w := &declWork{
 		trackedIdx: -1,
-		namePos: spec.Name.NamePos,
-		endPos:  spec.End(),
-		spec:    spec,
+		namePos:    spec.Name.NamePos,
+		endPos:     spec.End(),
+		spec:       spec,
 	}
-	w.rec.Name = protocol.EscSegment(spec.Name.Name)
+	w.rec.Name = esc.Esc(spec.Name.Name, protocol.ReservedSegment)
 	if _, isIface := spec.Type.(*ast.InterfaceType); isIface {
 		w.rec.Primitive = "interface"
 	} else {
@@ -216,18 +213,98 @@ func (fs *fileState) typeDecl(gen *ast.GenDecl, spec *ast.TypeSpec) {
 	}
 	w.rec.Exported = ast.IsExported(spec.Name.Name)
 	w.rec.Range = fs.specRange(gen, spec)
+	if st, isStruct := spec.Type.(*ast.StructType); isStruct {
+		w.rec.Fields = fs.structFields(st)
+	}
 	fs.addDecl(w)
+}
+
+// structFields lists the exported fields of a struct type in source
+// order. An embedded field is named by its type name.
+func (fs *fileState) structFields(st *ast.StructType) []protocol.Field {
+	if st.Fields == nil {
+		return nil
+	}
+	var out []protocol.Field
+	for _, f := range st.Fields.List {
+		typ, _ := fs.textOf(f.Type)
+		var tags map[string]string
+		if f.Tag != nil {
+			if raw, err := strconv.Unquote(f.Tag.Value); err == nil {
+				tags = parseStructTag(raw)
+			}
+		}
+		names := make([]string, 0, len(f.Names))
+		for _, n := range f.Names {
+			names = append(names, n.Name)
+		}
+		if len(f.Names) == 0 {
+			names = append(names, receiverBaseName(f.Type))
+		}
+		for _, name := range names {
+			if !ast.IsExported(name) {
+				continue
+			}
+			out = append(out, protocol.Field{Name: name, Type: typ, Tags: tags})
+		}
+	}
+	return out
+}
+
+// parseStructTag splits a conventional struct tag (key:"value" pairs
+// separated by spaces, as reflect.StructTag reads them) into a map.
+func parseStructTag(tag string) map[string]string {
+	out := map[string]string{}
+	for tag != "" {
+		i := 0
+		for i < len(tag) && tag[i] == ' ' {
+			i++
+		}
+		tag = tag[i:]
+		if tag == "" {
+			break
+		}
+		i = 0
+		for i < len(tag) && tag[i] > ' ' && tag[i] != ':' && tag[i] != '"' && tag[i] != 0x7f {
+			i++
+		}
+		if i == 0 || i+1 >= len(tag) || tag[i] != ':' || tag[i+1] != '"' {
+			break
+		}
+		name := tag[:i]
+		tag = tag[i+1:]
+		i = 1
+		for i < len(tag) && tag[i] != '"' {
+			if tag[i] == '\\' {
+				i++
+			}
+			i++
+		}
+		if i >= len(tag) {
+			break
+		}
+		value, err := strconv.Unquote(tag[:i+1])
+		if err != nil {
+			break
+		}
+		out[name] = value
+		tag = tag[i+1:]
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func (fs *fileState) constDecls(gen *ast.GenDecl, spec *ast.ValueSpec) {
 	for _, name := range spec.Names {
 		w := &declWork{
 			trackedIdx: -1,
-			namePos: name.NamePos,
-			endPos:  spec.End(),
-			spec:    spec,
+			namePos:    name.NamePos,
+			endPos:     spec.End(),
+			spec:       spec,
 		}
-		w.rec.Name = protocol.EscSegment(name.Name)
+		w.rec.Name = esc.Esc(name.Name, protocol.ReservedSegment)
 		w.rec.Primitive = "const"
 		w.rec.Exported = ast.IsExported(name.Name)
 		w.rec.Range = fs.specRange(gen, spec)
@@ -244,12 +321,12 @@ func (fs *fileState) varDecls(gen *ast.GenDecl, spec *ast.ValueSpec) {
 		}
 		w := &declWork{
 			trackedIdx: -1,
-			namePos:   name.NamePos,
-			endPos:    spec.End(),
-			spec:      spec,
-			valueExpr: value,
+			namePos:    name.NamePos,
+			endPos:     spec.End(),
+			spec:       spec,
+			valueExpr:  value,
 		}
-		w.rec.Name = protocol.EscSegment(name.Name)
+		w.rec.Name = esc.Esc(name.Name, protocol.ReservedSegment)
 		w.rec.Exported = ast.IsExported(name.Name)
 		w.rec.Range = rng
 		if value != nil {
@@ -300,8 +377,8 @@ func unwrapValue(e ast.Expr) ast.Expr {
 	}
 }
 
-// matchConstructor reports whether expr is a tracked constructor call
-// (§7.5: nodes arise from calls only, never from composite literals),
+// matchConstructor reports whether expr is a tracked constructor call,
+//
 // returning the trackedTypes index and the inferred props argument index.
 func (fs *fileState) matchConstructor(expr ast.Expr) (int, int, bool) {
 	e := unwrapValue(expr)
@@ -330,7 +407,7 @@ func (fs *fileState) matchConstructor(expr ast.Expr) (int, int, bool) {
 				obj = fs.info.Uses[f.Sel]
 			}
 		}
-		// §7.5 synthesizes constructors only for receiver-less
+		// Synthesizes constructors only for receiver-less
 		// functions; a same-named method must not match.
 		if fnObj, ok := obj.(*types.Func); ok && fnObj.Pkg() != nil &&
 			fnObj.Signature() != nil && fnObj.Signature().Recv() == nil {
@@ -349,7 +426,7 @@ func (fs *fileState) collectMembers(container *declWork, value ast.Expr, varName
 	if !ok {
 		return
 	}
-	varEsc := protocol.EscSegment(varName)
+	varEsc := esc.Esc(varName, protocol.ReservedSegment)
 	switch lit.Type.(type) {
 	default:
 		// Struct, slice/array, and map literals are distinguished by the
@@ -381,7 +458,7 @@ func (fs *fileState) collectMembers(container *declWork, value ast.Expr, varName
 				continue
 			}
 			if inner, ok := unwrapValue(kv.Value).(*ast.CompositeLit); ok {
-				fs.structMembers(container, inner, varEsc+"["+protocol.EscMemberKey(keyStr)+"]", varName)
+				fs.structMembers(container, inner, varEsc+"["+esc.Esc(keyStr, protocol.ReservedMemberKey)+"]", varName)
 			}
 		}
 		return
@@ -402,7 +479,7 @@ func (fs *fileState) structMembers(container *declWork, lit *ast.CompositeLit, p
 			value = kv.Value
 		} else {
 			// Unkeyed element: the declared field name comes from
-			// the struct type (§7.2 R7).
+			// the struct type.
 			st, ok := structTypeOf(fs.info, lit)
 			if !ok || i >= st.NumFields() {
 				continue
@@ -416,22 +493,22 @@ func (fs *fileState) structMembers(container *declWork, lit *ast.CompositeLit, p
 		}
 		w := &declWork{
 			trackedIdx: -1,
-			namePos:  fnLit.Pos(),
-			endPos:   fnLit.End(),
-			spec:     fnLit,
-			memberOf: container.id,
+			namePos:    fnLit.Pos(),
+			endPos:     fnLit.End(),
+			spec:       fnLit,
+			memberOf:   container.id,
 		}
-		w.rec.Name = prefix + "." + protocol.EscMemberKey(fieldName)
+		w.rec.Name = prefix + "." + esc.Esc(fieldName, protocol.ReservedMemberKey)
 		w.rec.Primitive = "function"
 		w.rec.Exported = container.rec.Exported
 		w.rec.Member = true
-		w.rec.Container = protocol.EscSegment(varName)
-		// §9.4: a member's range is the keyed element (or the
+		w.rec.Container = esc.Esc(varName, protocol.ReservedSegment)
+		// A member's range is the keyed element (or the
 		// unkeyed element), not the func literal.
 		w.rec.Range = fs.rangeOf(el.Pos(), el.End())
 		fs.addDecl(w)
 		// Keyed by the full member name so slice/map elements with
-		// the same field name do not overwrite each other (§10.4 R3).
+		// the same field name do not overwrite each other.
 		fs.h.memberIndex[container.id+"\x00"+w.rec.Name] = w
 	}
 }
@@ -496,7 +573,7 @@ func underlying(t types.Type) types.Type {
 	return t.Underlying()
 }
 
-// constStringForm returns the §8.2 string form of a constant map key.
+// constStringForm returns the string form of a constant map key.
 func (fs *fileState) constStringForm(expr ast.Expr) (string, bool) {
 	v := fs.constValue(expr)
 	if v == nil {
@@ -518,7 +595,7 @@ func (fs *fileState) buildImports() {
 				rec.Resolved = dir
 			} else {
 				rec.External = p
-				// §6.7: an in-repo package that failed to load
+				// An in-repo package that failed to load
 				// (error package) is a missing dependency, not a
 				// healthy external import.
 				if len(target.Errors) > 0 && modulePackageDirInRepo(fs.h.root, target) != "" {
@@ -575,7 +652,7 @@ func packageDirInRepo(root string, pkg *packages.Package) string {
 	return filepath.ToSlash(rel)
 }
 
-// contentHashOf formats a file content hash (§11.4).
+// contentHashOf formats a file content hash.
 func contentHashOf(content []byte) string {
 	sum := sha256.Sum256(content)
 	return "sha256:" + hex.EncodeToString(sum[:])

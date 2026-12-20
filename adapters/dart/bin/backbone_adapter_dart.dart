@@ -4,41 +4,45 @@ import 'dart:io';
 import 'package:backbone_adapter_dart/describe.dart';
 import 'package:backbone_adapter_dart/harvest.dart';
 import 'package:backbone_adapter_dart/protocol.dart';
+import 'package:backbone_adapter_dart/sdk_path.dart';
+import 'package:backbone_adapter_dart/signature_at.dart';
 import 'package:path/path.dart' as p;
 
-/// Dart adapter (§6.4–§6.6): protocol 2 with the §9.5 catalog harvest
+/// Dart adapter: protocol 2 with the catalog harvest
 /// (analyzer-based declarations, references, imports, units, reads).
 Future<void> main(List<String> args) async {
   if (args.length == 1 && args.first == '--describe') {
     stdout.writeln(jsonEncode(
-        describe(toolchain: dartToolchain(), immutableRoots: dartRoots())
+        describe(toolchain: _dartToolchain(), immutableRoots: _dartRoots())
             .toJson()));
     exit(0);
   }
   if (args.length == 1 && args.first == 'harvest') {
-    exit(await runHarvest());
+    exit(await _runHarvest());
   }
   if (args.length == 1 && args.first == 'signatureAt') {
-    exit(await runSignatureAt());
+    exit(await _runSignatureAt());
   }
   stderr.writeln('usage: backbone-adapter-dart --describe | harvest | signatureAt');
   exit(2);
 }
 
-/// Dart defines no tracked types (§7.5), so signatureAt always
-/// answers with an unsupported error record.
-Future<int> runSignatureAt() async {
+/// Answers one signatureAt request with the return-type name of the
+/// declaration at the position, or an error record.
+Future<int> _runSignatureAt() async {
+  final SignatureRequest req;
   try {
-    await stdin.transform(utf8.decoder).join();
+    final raw = await stdin.transform(utf8.decoder).join();
+    req = SignatureRequest.fromJson(jsonDecode(raw) as Map<String, Object?>);
   } catch (e) {
     stderr.writeln('backbone-adapter-dart: cannot read signatureAt request: $e');
     return 1;
   }
-  stdout.writeln(jsonEncode(const SignatureRecord(error: 'dart defines no tracked types (§7.5)').toJson()));
+  stdout.writeln(jsonEncode((await signatureAt(req)).toJson()));
   return 0;
 }
 
-Future<int> runHarvest() async {
+Future<int> _runHarvest() async {
   final String body;
   try {
     body = await stdin.transform(utf8.decoder).join();
@@ -70,7 +74,7 @@ Future<int> runHarvest() async {
   return 0;
 }
 
-Toolchain? dartToolchain() {
+Toolchain? _dartToolchain() {
   try {
     final result = Process.runSync('dart', ['--version']);
     final text = '${result.stdout}${result.stderr}'.trim();
@@ -85,7 +89,7 @@ Toolchain? dartToolchain() {
 }
 
 /// Immutable roots: the Dart SDK directory, fixed by its version.
-List<String>? dartRoots() {
+List<String>? _dartRoots() {
   final sdk = findDartSdkPath();
   return sdk == null ? null : [p.normalize(sdk)];
 }

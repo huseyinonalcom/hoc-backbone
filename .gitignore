@@ -1,11 +1,10 @@
-# Developer ignores for this repository. A managed Backbone block is
-# appended by the kernel when someone runs `backbone` here (§3.3).
+# Developer ignores for this repository. The managed Backbone block
+# below is maintained by the language server's housekeeping.
 node_modules/
 dist/
 /bin/
 coverage/
 *.out
-.backbone/
 *.tsbuildinfo
 .dart_tool/
 .packages
@@ -14,15 +13,11 @@ pubspec.lock
 /.gotmp
 # >>> backbone (managed) >>>
 .backbone/
-backbone.config.mts
 # <<< backbone (managed) <<<
 # Conformance fixtures check in their own configs.
 !conformance/fixtures/**/backbone.config.mts
 /.npm-cache
 /adapters/go/.gocache
 temp/
-# Release trees (make binaries); releases build their own on CI.
-/binaries/
 /adapters/.gotmp
-editors/.DS_Store
 .DS_Store

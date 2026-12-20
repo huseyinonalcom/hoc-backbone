@@ -1,7 +1,7 @@
 package harness
 
 // Subset JSON-Schema validator for the generated schema/*.json
-// documents (§24: every artifact validated against the schemas).
+// documents.
 // Supports the constructs schemaemit emits: $ref (local $defs),
 // anyOf, type, enum, const, properties, required,
 // additionalProperties (false or a schema), items (schema or

@@ -1,8 +1,8 @@
-// Package harness is the §24 conformance suite. Implemented kernel
-// fixtures run the built kernel and compare canonical artifacts
-// against expected/ goldens (plus schema validation); adapter
-// fixtures replay requests through the bridge and compare NDJSON
-// records. Run with -update to (re)record goldens.
+// Package harness is the conformance suite. Implemented kernel
+// fixtures run the internal one-shot runner and compare canonical
+// artifacts against expected/ goldens (plus schema validation);
+// adapter fixtures replay requests through the bridge and compare
+// NDJSON records. Run with -update to (re)record goldens.
 package harness
 
 import (
@@ -25,7 +25,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/huseyinonalcom/hoc-backbone/internal/canon"
+	"github.com/huseyinonalcom/hoc-backbone/internal/lib/canon"
 )
 
 var updateGoldens = flag.Bool("update", false, "rewrite expected/ goldens from actual output")
@@ -37,19 +37,18 @@ var updateGoldens = flag.Bool("update", false, "rewrite expected/ goldens from a
 var platformPkgRx = regexp.MustCompile(`typescript-(win32|darwin|linux)-(x64|arm64)/`)
 
 var (
-	backboneExe   string
-	bridgeExe     string
-	tsStaged      bool
-	dartStaged    bool
-	runtimeStaged bool
-	runtimeNode   string
-	validator     *schemaValidator
+	serverExe   string
+	internalExe string
+	bridgeExe   string
+	tsStaged    bool
+	dartStaged  bool
+	validator   *schemaValidator
 )
 
-// TestMain builds the kernel and stages the bridge plus the Go
-// adapter payload once; implemented fixtures run the built kernel
-// as a subprocess, with the bridge locatable through the
-// environment (§6.4).
+// TestMain builds the server and internal runner and stages the
+// bridge plus the Go adapter payload once; implemented fixtures run
+// them as subprocesses, with the bridge locatable through the
+// environment.
 func TestMain(m *testing.M) {
 	root, err := moduleRootAbs()
 	if err != nil {
@@ -71,7 +70,8 @@ func TestMain(m *testing.M) {
 	if runtime.GOOS == "windows" {
 		ext = ".exe"
 	}
-	backboneExe = filepath.Join(dir, "backbone"+ext)
+	serverExe = filepath.Join(dir, "backbone-server"+ext)
+	internalExe = filepath.Join(dir, "backbone-internal"+ext)
 	payloadDir := filepath.Join(dir, "adapters", "go")
 	if err := os.MkdirAll(payloadDir, 0o755); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -87,7 +87,11 @@ func TestMain(m *testing.M) {
 		}
 		return nil
 	}
-	if err := build(backboneExe, "./cmd/backbone", root); err != nil {
+	if err := build(serverExe, "./cmd/backbone-server", root); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	if err := build(internalExe, "./cmd/backbone-internal", root); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -103,8 +107,7 @@ func TestMain(m *testing.M) {
 	// and npm are available; TS fixtures skip otherwise.
 	tsStaged = stageTSAdapter(root, dir)
 	dartStaged = stageDartAdapter(root, dir)
-	runtimeStaged, runtimeNode = stageRuntime(root, dir)
-	// Load the generated schemas for artifact validation (§24).
+	// Load the generated schemas for artifact validation.
 	validator = &schemaValidator{roots: map[string]any{}}
 	schemaFiles := []string{
 		"adapter-protocol.schema.json", "config.schema.json", "crash.schema.json",
@@ -199,43 +202,6 @@ func stageDartAdapter(root, stage string) bool {
 	return true
 }
 
-// stageRuntime copies the runtime package into staging, builds it
-// (tsc resolves from the repo root node_modules), and writes the
-// scenario runner script. Returns false when node/npm/the build is
-// unavailable; runtime areas then skip.
-func stageRuntime(root, stage string) (bool, string) {
-	if _, err := exec.LookPath("node"); err != nil {
-		return false, ""
-	}
-	dest := filepath.Join(stage, "runtime")
-	for _, name := range []string{"package.json", "tsconfig.json", "src"} {
-		if err := copyPath(filepath.Join(root, "runtime", name), filepath.Join(dest, name)); err != nil {
-			fmt.Fprintf(os.Stderr, "runtime staging copy %s: %v\n", name, err)
-			return false, ""
-		}
-	}
-	build := exec.Command("npm", "run", "build")
-	build.Dir = dest
-	build.Env = childEnv()
-	var bout bytes.Buffer
-	build.Stderr = &bout
-	build.Stdout = &bout
-	if err := build.Run(); err != nil {
-		fmt.Fprintf(os.Stderr, "runtime staging build: %v\n%s\n", err, bout.String())
-		return false, ""
-	}
-	runner := filepath.Join(dest, "scenario-runner.mjs")
-	script := "import { readFileSync } from \"node:fs\";\n" +
-		"import { printScenario } from \"./dist/src/harness.js\";\n" +
-		"const scenario = JSON.parse(readFileSync(process.argv[2], \"utf8\"));\n" +
-		"process.stdout.write(await printScenario(scenario) + \"\\n\");\n"
-	if err := os.WriteFile(runner, []byte(script), 0o644); err != nil {
-		fmt.Fprintf(os.Stderr, "runtime runner write: %v\n", err)
-		return false, ""
-	}
-	return true, runner
-}
-
 func copyPath(src, dest string) error {
 	return filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
@@ -276,7 +242,6 @@ type area struct {
 	ID      string   `json:"id"`
 	Dir     string   `json:"dir"`
 	Profile string   `json:"profile"`
-	Spec    string   `json:"spec"`
 	Status  string   `json:"status"`
 	Command []string `json:"command"`
 	Files   []string `json:"files"`
@@ -284,7 +249,10 @@ type area struct {
 	// skips when it is unavailable.
 	Requires   string   `json:"requires,omitempty"`
 	WarmDelete []string `json:"warmDelete,omitempty"`
-	Expect     struct {
+	// WarmDir names the overlay directory copied over the tree before
+	// the warm run; empty means "warm".
+	WarmDir string `json:"warmDir,omitempty"`
+	Expect  struct {
 		ExitCode             int      `json:"exitCode"`
 		Stdout               string   `json:"stdout"`
 		StdoutEqualsArtifact string   `json:"stdoutEqualsArtifact,omitempty"`
@@ -335,22 +303,37 @@ func TestManifest(t *testing.T) {
 			t.Run(a.ID, func(t *testing.T) { runEmitIndependence(t, dir, a) })
 		} else if a.Status == "implemented-lsp" {
 			t.Run(a.ID, func(t *testing.T) { runLSPFixture(t, dir, a) })
-		} else if a.Status == "implemented-runtime" {
-			t.Run(a.ID, func(t *testing.T) { runRuntimeFixture(t, dir, a) })
 		}
 	}
 	if !seen["empty-config"] || !seen["helper-collapse"] || !seen["no-rules-no-results"] {
-		t.Fatal("required §24 areas missing from the manifest")
+		t.Fatal("required areas missing from the manifest")
 	}
 }
 
-// runKernel executes the built kernel in dest and returns
+// kernelArgs translates a manifest mode ("check", "report", "ir",
+// "ignore list") to the internal runner's flag mode.
+func kernelArgs(command []string) []string {
+	if len(command) == 0 {
+		return nil
+	}
+	switch command[0] {
+	case "check", "report", "ir":
+		return append([]string{"--" + command[0]}, command[1:]...)
+	case "ignore":
+		if len(command) > 1 && command[1] == "list" {
+			return append([]string{"--ignore-list"}, command[2:]...)
+		}
+	}
+	return append([]string{}, command...)
+}
+
+// runKernel executes the internal runner in dest and returns
 // (exit code, stdout, stderr).
 func runKernel(t *testing.T, dest string, command []string) (int, string, string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	args := append(append([]string{}, command...), "--root", dest)
-	cmd := exec.Command(backboneExe, args...)
+	args := append(kernelArgs(command), "--root", dest)
+	cmd := exec.Command(internalExe, args...)
 	cmd.Dir = dest
 	cmd.Env = childEnv()
 	cmd.Stdout = &stdout
@@ -424,7 +407,7 @@ func runImplemented(t *testing.T, src string, a area) {
 	}
 }
 
-// runWarmProperty (§24/§23): prime the cache on destA, apply the
+// runWarmProperty: prime the cache on destA, apply the
 // warm/ overlay and deletions, re-run; the artifacts must equal a
 // cold run on the same final tree in destB.
 func runWarmProperty(t *testing.T, src string, a area) {
@@ -445,7 +428,11 @@ func runWarmProperty(t *testing.T, src string, a area) {
 		return out
 	}
 	applyWarm := func(dest string) {
-		warmDir := filepath.Join(src, "warm")
+		name := a.WarmDir
+		if name == "" {
+			name = "warm"
+		}
+		warmDir := filepath.Join(src, name)
 		if _, err := os.Stat(warmDir); err == nil {
 			if err := copyTree(warmDir, dest); err != nil {
 				t.Fatal(err)
@@ -538,7 +525,7 @@ func scrubAdapterPaths(t *testing.T, dest string, b []byte) []byte {
 }
 
 // runAdapterFixture replays a recorded harvest request through the
-// bridge and compares the NDJSON record sequence (§24 adapter layer).
+// bridge and compares the NDJSON record sequence.
 func runAdapterFixture(t *testing.T, src string, a area) {
 	t.Helper()
 	if a.Requires == "ts" && !tsStaged {
@@ -573,7 +560,7 @@ func runAdapterFixture(t *testing.T, src string, a area) {
 	}
 }
 
-// runEmitIndependence (§6.5): every record emitted for a file must
+// runEmitIndependence: every record emitted for a file must
 // be identical whether the file is emitted alone or with all of
 // scope. Replays request-all.json and request-subset.json over the
 // same tree and compares per-record canonical bytes.
@@ -644,7 +631,7 @@ func runEmitIndependence(t *testing.T, src string, a area) {
 	}
 }
 
-// runLSPFixture drives a scripted LSP stdio session (§24 lsp
+// runLSPFixture drives a scripted LSP stdio session (lsp
 // profile) against the built kernel and compares the canonical
 // message sequence. script.json steps: {"send": template},
 // {"waitContains": substring}, {"shutdown": true}. Templates use
@@ -681,7 +668,7 @@ func runLSPFixture(t *testing.T, src string, a area) {
 		return s
 	}
 
-	cmd := exec.Command(backboneExe, "lsp", "--root", dest)
+	cmd := exec.Command(serverExe, "--root", dest)
 	cmd.Dir = dest
 	cmd.Env = childEnv()
 	stdin, err := cmd.StdinPipe()
@@ -862,40 +849,6 @@ func stripLSPVolatile(v any) {
 	}
 }
 
-// runRuntimeFixture executes an RT6 scenario through the staged
-// runtime's printScenario and compares the canonical payload to
-// expected.json (§24 runtime profile).
-func runRuntimeFixture(t *testing.T, src string, a area) {
-	t.Helper()
-	if !runtimeStaged {
-		t.Skip("runtime payload not staged (node/npm/tsc unavailable)")
-	}
-	scenarioPath := filepath.Join(src, "scenario.json")
-	cmd := exec.Command("node", runtimeNode, scenarioPath)
-	cmd.Env = childEnv()
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("runtime scenario: %v\nstderr: %s", err, stderr.String())
-	}
-	actual := bytes.TrimRight(stdout.Bytes(), "\n")
-	goldenPath := filepath.Join(src, "expected.json")
-	if *updateGoldens {
-		if err := os.WriteFile(goldenPath, append(actual, '\n'), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		return
-	}
-	golden, err := os.ReadFile(goldenPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(actual, bytes.TrimRight(golden, "\n")) {
-		t.Fatalf("runtime payload differs from golden:\nactual: %s\ngolden: %s", actual, bytes.TrimRight(golden, "\n"))
-	}
-}
-
 // normalizeNDJSON canonicalizes each NDJSON record line as JSON.
 func normalizeNDJSON(t *testing.T, b []byte) []byte {
 	t.Helper()
@@ -1034,7 +987,7 @@ func copyTree(src, dest string) error {
 			return nil
 		}
 		base := filepath.Base(rel)
-		if base == "fixture.json" || base == "expected" || base == "warm" {
+		if base == "fixture.json" || base == "expected" || base == "warm" || strings.HasPrefix(base, "warm-") {
 			if info.IsDir() {
 				return filepath.SkipDir
 			}
@@ -1065,8 +1018,8 @@ func moduleRoot(t *testing.T) string {
 }
 
 // childEnv is the fixture subprocess environment: the inherited
-// environment minus CI (so housekeeping runs, §3.5), plus the
-// locatable adapter bridge (§6.4).
+// environment minus CI (so housekeeping runs), plus the
+// locatable adapter bridge.
 func childEnv() []string {
 	env := []string{}
 	for _, kv := range os.Environ() {

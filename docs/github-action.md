@@ -5,10 +5,10 @@ title: GitHub Actions
 # GitHub Actions
 
 The repository root is a composite action. It installs only the
-toolchains your workspace needs, builds the kernel, the adapter
-bridge, and the requested adapters from source at the ref you pin,
-then runs `backbone`. It downloads no release assets and needs no
-paid GitHub features.
+toolchains your repository needs, builds the server, bridge, internal
+check runner and the needed adapters from source at the ref you pin,
+then runs the check. It downloads no release assets and needs no paid
+GitHub features.
 
 ```yaml
 name: Backbone
@@ -28,33 +28,52 @@ jobs:
           adapters: auto
 ```
 
-The job fails when `backbone check` exits non-zero: 1 for
-diagnostics at or above the `--fail-on` level, 2 for tool or config
-errors. See the [CLI reference](cli.md).
+The check reports every result as one line,
+`<file:line:col> <severity> <rule>: <message>`, followed by a count.
+The job fails when the check exits non-zero:
+
+| Exit code | Meaning |
+|---|---|
+| 0 | No unsuppressed result at or above `fail-on`. |
+| 1 | At least one unsuppressed result at or above `fail-on`. |
+| 2 | A tool error: an invalid config, an unreadable file, or bad usage. |
+| 3 | The `backbone/kernel-fault` result is at or above `fail-on`: Backbone itself failed. |
+
+The CI check reports generator outputs that are missing or stale
+instead of writing them; see [Code generation](codegen.md).
 
 ## Inputs
 
 | Input | Default | Effect |
 |---|---|---|
-| `adapters` | `auto` | Adapters to build. `auto` detects them from marker files up to three directories deep: `go.mod` for Go, `tsconfig.json` or `package.json` for TypeScript, `pubspec.yaml` for Dart. Otherwise a comma- or space-separated list of `go`, `ts`, `dart`. |
-| `args` | `check` | The `backbone` command and flags. The workspace root is appended as `--root`. For example `check --fail-on warning`. |
-| `go-version` | empty | Go version for the build. Empty picks the higher of this repository's and your workspace's `go.mod` versions. |
+| `adapters` | `auto` | Adapters to build. `auto` builds the languages your `backbone.config.mts` scans, the same set the editor builds. Otherwise, a comma- or space-separated list of `go`, `ts`, `dart`. |
+| `fail-on` | `error` | `error`, `warning` or `info`: the lowest severity that fails the job. |
+| `go-version` | empty | Go version for the builds and the harvest. Empty picks the higher of this repository's `go.mod` version and your root `go.mod` version. |
 | `node-version` | `26` | Node.js version for the TypeScript adapter. |
-| `dart-sdk` | `stable` | Dart SDK channel or version for the Dart adapter. |
+| `dart-sdk` | `stable` | Dart SDK channel or version for the Dart adapter, when no scanned package depends on Flutter. |
+| `flutter-version` | `stable` | Flutter branch or tag, cloned from `github.com/flutter/flutter` when Dart is built and a `pubspec.yaml` declares `sdk: flutter`. Flutter's bundled Dart SDK then builds the Dart adapter. |
+
+The steps run with `GOTOOLCHAIN=auto`, so nested modules can switch
+toolchains. Housekeeping (the `.gitignore` block and the template
+config) never runs in CI.
 
 ## Pinning
 
-Pin a release tag such as `@v0.0.2`; release tags never move. Tags
-with a suffix (`@v0.0.2-DEV`) are development bookmarks that can
-move without notice.
+Pin a release tag such as `@v0.0.2` (pending; the latest release is
+`v0.0.1`). Release tags never move. Tags with
+a suffix (`@v0.0.2-DEV`) are development bookmarks that can move
+without notice.
 
-## Workspace requirements
+## Repository requirements
 
 - **Go.** The Go adapter loads packages with `GOPROXY=off`, so the
-  action runs `go mod download` in every `go.mod` it finds before
-  running Backbone. Modules your `go.mod` reaches through a local
-  `replace` directive must be checked out at that path first.
-  For example, for `replace example.com/sdk => ../sdk`:
+  action runs `go mod download` in every `go.mod` it finds before the
+  check. The search goes four directories deep and skips
+  `node_modules`, `.git`, `.backbone`, `bin`, `dist`, `build` and
+  `.dart_tool`. Modules your
+  `go.mod` reaches through a local `replace` directive must be checked
+  out at that path first. For example, for
+  `replace example.com/sdk => ../sdk`:
 
   ```yaml
   - uses: actions/checkout@v7
@@ -66,10 +85,11 @@ move without notice.
   - uses: huseyinonalcom/hoc-backbone@v0.0.2
   ```
 
-- **TypeScript and Dart.** Install your dependencies (`npm ci`,
-  `dart pub get`) before the action, so the adapters can resolve
-  imported types; unresolved packages appear as dependency
-  diagnostics.
+- **Dart.** When Dart is built, the action runs `flutter pub get` in
+  every package that declares `sdk: flutter` and `dart pub get` in the
+  others, with the same search as for `go.mod`.
+- **TypeScript.** Install your dependencies (`npm ci`) before the
+  action, so the adapter can resolve imported types. Unresolved
+  packages appear as `backbone/harvest/dependency-missing` results.
 
-The action uses `bash` and works on Linux, Windows, and macOS
-runners.
+The action uses `bash` and works on Linux, Windows and macOS runners.

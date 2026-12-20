@@ -1,33 +1,28 @@
-// Builds a self-contained backbone tree for the HOST platform into
-// an output directory, for use in CI (see action.yml):
+// Builds a self-contained tree for the HOST platform into an output
+// directory, for use in CI (see action.yml):
 //
 //   <out>/
-//     backbone[.exe], adapter-bridge[.exe]
+//     backbone-server[.exe], backbone-internal[.exe], adapter-bridge[.exe]
 //     adapters/go/backbone-adapter-go[.exe]
 //     adapters/ts/{dist,node_modules,package.json}        (node payload)
 //     adapters/dart/{backbone-adapter-dart[.exe],bin,lib,pubspec.*}
 //
-// Only the requested adapters are built. Usage:
+// Only the listed adapters are built; action.yml resolves the list
+// (for `auto`, from `backbone-internal --languages`). Usage:
 //
-//   node scripts/build-for-ci.mjs --out <dir> [--adapters auto|go,ts,dart]
-//                                 [--workspace <consumer repo root>]
+//   node scripts/build-for-ci.mjs --out <dir> [--adapters go,ts,dart]
 //
-// --adapters auto (default) detects languages in the workspace:
-// go.mod -> go, tsconfig.json/package.json -> ts, pubspec.yaml -> dart
-// (searched to depth 3, skipping node_modules/.git). An explicit list
-// overrides detection. Every adapter follows the same contract: build
-// its payload under <out>/adapters/<lang>/ where adapter-bridge looks
-// for it. To support a new language, add its routing entry to
-// adapter-bridge, a builder case below, and a detection marker.
+// Every adapter follows the same contract: build its payload under
+// <out>/adapters/<lang>/ where adapter-bridge looks for it. To support
+// a new language, add its routing entry to adapter-bridge and a
+// builder case below.
 import { spawnSync } from "node:child_process";
 import {
   cpSync,
   existsSync,
   mkdirSync,
-  readdirSync,
-  readFileSync,
+
   rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -39,16 +34,14 @@ const winShell = process.platform === "win32";
 const SUPPORTED = ["go", "ts", "dart"];
 
 function parseArgs(argv) {
-  const out = { adapters: "auto", workspace: process.cwd(), outDir: "" };
+  const out = { adapters: "", outDir: "" };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--adapters") out.adapters = argv[++i] ?? "";
-    else if (a === "--workspace") out.workspace = argv[++i] ?? out.workspace;
     else if (a === "--out") out.outDir = argv[++i] ?? "";
     else throw new Error(`unknown argument ${a}`);
   }
   if (!out.outDir) throw new Error("--out <dir> is required");
-  out.workspace = resolve(out.workspace);
   out.outDir = resolve(out.outDir);
   return out;
 }
@@ -67,33 +60,7 @@ function goBuild(cwd, out, pkg) {
   });
 }
 
-// detectAdapters walks the workspace (depth <= 3) for language markers.
-function detectAdapters(workspace) {
-  const found = new Set();
-  const skip = new Set(["node_modules", ".git", ".backbone", "bin", "dist", "build", ".dart_tool"]);
-  const walk = (dir, depth) => {
-    let entries;
-    try {
-      entries = readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const e of entries) {
-      if (e.isDirectory()) {
-        if (depth < 3 && !skip.has(e.name)) walk(join(dir, e.name), depth + 1);
-        continue;
-      }
-      if (e.name === "go.mod") found.add("go");
-      else if (e.name === "tsconfig.json" || e.name === "package.json") found.add("ts");
-      else if (e.name === "pubspec.yaml") found.add("dart");
-    }
-  };
-  walk(workspace, 0);
-  return SUPPORTED.filter((l) => found.has(l));
-}
-
-function resolveAdapters(spec, workspace) {
-  if (spec === "auto" || spec === "") return detectAdapters(workspace);
+function resolveAdapters(spec) {
   const list = spec.split(/[\s,]+/).filter(Boolean);
   for (const l of list) {
     if (!SUPPORTED.includes(l)) {
@@ -187,13 +154,14 @@ function buildDartAdapter(outDir) {
 
 function main() {
   const args = parseArgs(process.argv.slice(2));
-  const adapters = resolveAdapters(args.adapters, args.workspace);
+  const adapters = resolveAdapters(args.adapters);
   console.log(`backbone CI build: adapters=[${adapters.join(", ") || "none"}] out=${args.outDir}`);
 
   rmSync(args.outDir, { recursive: true, force: true });
   mkdirSync(join(args.outDir, "adapters"), { recursive: true });
 
-  goBuild(".", join(args.outDir, `backbone${exe}`), "./cmd/backbone");
+  goBuild(".", join(args.outDir, `backbone-server${exe}`), "./cmd/backbone-server");
+  goBuild(".", join(args.outDir, `backbone-internal${exe}`), "./cmd/backbone-internal");
   goBuild("adapter-bridge", join(args.outDir, `adapter-bridge${exe}`), "./cmd/adapter-bridge");
 
   for (const lang of adapters) {
@@ -209,12 +177,12 @@ function main() {
     console.log(`  built ${lang} adapter`);
   }
 
-  // Sanity: the kernel binary runs and reports its version line.
-  const probe = spawnSync(join(args.outDir, `backbone${exe}`), ["--help"], { encoding: "utf8" });
-  if (probe.status !== 0 || !/backbone/.test(probe.stdout + probe.stderr)) {
-    throw new Error("built backbone binary did not respond to --help");
+  // Sanity: the internal runner runs and prints its usage line.
+  const probe = spawnSync(join(args.outDir, `backbone-internal${exe}`), ["--help"], { encoding: "utf8" });
+  if (probe.status !== 0 || !/backbone-internal/.test(probe.stdout + probe.stderr)) {
+    throw new Error("built backbone-internal binary did not respond to --help");
   }
-  console.log(`done: ${args.outDir} (workspace ${args.workspace}, ${statSync(args.outDir).isDirectory() ? "ok" : "?"})`);
+  console.log(`done: ${args.outDir}`);
 }
 
 main();

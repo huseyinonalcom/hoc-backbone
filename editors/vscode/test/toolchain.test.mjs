@@ -6,8 +6,9 @@ import * as path from "node:path";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { findToolchain, executableNames, expandGlobDir } =
-  require("../out/toolchain.js");
+const { findToolchain } = require("../out/toolchain.js");
+const { executableNames } = require("../out/executableNames.js");
+const { expandGlobDir } = require("../out/expandGlobDir.js");
 
 function tmpDir(t, prefix) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));

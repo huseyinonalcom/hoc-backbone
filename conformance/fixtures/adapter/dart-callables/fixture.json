@@ -1,5 +1,4 @@
 {
   "id": "dart-callables",
-  "spec": "§9.5, §7.2 R4, §10.3, §10.4",
   "note": "Dart harvest of closures, map/Future/Stream callbacks, factory-returned functions, typedefs, tear-offs, instance and extension methods. Closures are not declarations; occurrences inside them belong to the enclosing declaration."
 }

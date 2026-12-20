@@ -1,5 +1,4 @@
 {
   "id": "ts-callables",
-  "spec": "§7.2 R1–R4, §7.3, §10.3, §10.4",
   "note": "TypeScript harvest of closures, Promise/map callbacks, factory-returned functions, arrows, methods, getters/setters, overloads, call-signature types and tear-offs. Closures are not declarations; occurrences inside them belong to the enclosing declaration."
 }

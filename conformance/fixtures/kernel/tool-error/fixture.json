@@ -1,5 +1,4 @@
 {
   "id": "tool-error-cleanup",
-  "spec": "§15.2",
   "note": "Post-lowering tool error (--severity names the non-ignorable backbone/kernel-fault): exit 2, tool-error evaluation with configHash, ir.json/graph artifacts and NOTE.md absent."
 }

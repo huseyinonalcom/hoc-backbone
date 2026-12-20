@@ -1,23 +1,24 @@
-// Package protocol is the version-2 adapter protocol (§6.4–§6.5,
-// Appendix A.6) shared by the kernel and the Go adapter. It is a
-// leaf module with no dependencies so adapters stay isolated from
-// kernel internals. JSON tags here are schema-bound (Appendix A);
-// kernel types in internal/ir and internal/adapterclient alias these.
+// Package protocol holds the kernel's version-2 adapter protocol
+// types. It is a leaf module with no dependencies; kernel types in
+// internal/ir and internal/adapterclient alias these. The schema in
+// schema/adapter-protocol.schema.json is emitted from these types, and
+// the adapters' own protocol types (Go, TS, Dart) are generated from
+// that schema by scripts/gen-adapter-protocol.mjs.
 package protocol
 
-// ProtocolVersion is the only protocol major spoken (§6.5).
+// ProtocolVersion is the only protocol major spoken.
 const ProtocolVersion = 2
 
-// Pos is a 1-based [line, column] counted in Unicode code points (§1).
+// Pos is a 1-based [line, column] counted in Unicode code points.
 type Pos [2]int
 
-// Range is a half-open position range (§1).
+// Range is a half-open position range.
 type Range struct {
 	Start Pos `json:"start"`
 	End   Pos `json:"end"`
 }
 
-// Import is one file-record import (§6.5).
+// Import is one file-record import.
 type Import struct {
 	File       string `json:"file"`
 	Range      Range  `json:"range"`
@@ -29,13 +30,13 @@ type Import struct {
 	Reexport   bool   `json:"reexport,omitempty"`
 }
 
-// Unsupported is an adapter-defined unsupported construct (§6.7).
+// Unsupported is an adapter-defined unsupported construct.
 type Unsupported struct {
 	Kind  string `json:"kind"`
 	Range *Range `json:"range,omitempty"`
 }
 
-// Describe is the JSON object printed by `backbone-adapter-<lang> --describe` (§6.4).
+// Describe is the JSON object printed by `backbone-adapter-<lang> --describe`.
 type Describe struct {
 	Adapter        string     `json:"adapter"`
 	AdapterVersion string     `json:"adapterVersion"`
@@ -51,7 +52,7 @@ type Toolchain struct {
 	Version string `json:"version"`
 }
 
-// HarvestRequest is the harvest stdin document (§6.5, A.6).
+// HarvestRequest is the harvest stdin document.
 type HarvestRequest struct {
 	Protocol int       `json:"protocol"`
 	Op       string    `json:"op"`
@@ -63,7 +64,7 @@ type HarvestRequest struct {
 	Overlays []Overlay `json:"overlays,omitempty"`
 }
 
-// Overlay is an unsaved LSP buffer (§6.5).
+// Overlay is an unsaved LSP buffer.
 type Overlay struct {
 	Path string `json:"path"`
 	Text string `json:"text"`
@@ -92,7 +93,7 @@ type HarvestRecord struct {
 	Files        int                `json:"files,omitempty"`
 }
 
-// AdapterDecl is a file-record declaration (§6.5).
+// AdapterDecl is a file-record declaration.
 type AdapterDecl struct {
 	Name          string    `json:"name"`
 	Primitive     string    `json:"primitive"`
@@ -106,9 +107,19 @@ type AdapterDecl struct {
 	PropRanges    any       `json:"propRanges,omitempty"`
 	BoundTo       string    `json:"boundTo,omitempty"`
 	BoundToNested any       `json:"boundToNested,omitempty"`
+	Fields        []Field   `json:"fields,omitempty"`
 }
 
-// AdapterReference is one occurrence (§6.5, §10.4).
+// Field is one data field of a type declaration: a Go struct
+// field, a TS property signature, or a Dart instance field.
+type Field struct {
+	Name     string            `json:"name"`
+	Type     string            `json:"type"`
+	Optional bool              `json:"optional,omitempty"`
+	Tags     map[string]string `json:"tags,omitempty"`
+}
+
+// AdapterReference is one occurrence.
 type AdapterReference struct {
 	From       string `json:"from"`
 	FromNested any    `json:"fromNested"`
@@ -119,26 +130,26 @@ type AdapterReference struct {
 	Index      int    `json:"index"`
 }
 
-// Read is one unit read-set entry (§23).
+// Read is one unit read-set entry.
 type Read struct {
 	Path   string  `json:"path"`
 	SHA256 *string `json:"sha256"`
 }
 
-// EntryRef indexes a trackedTypes settings entry (§6.5).
+// EntryRef indexes a trackedTypes settings entry.
 type EntryRef struct {
 	List  string `json:"list"`
 	Index int    `json:"index"`
 }
 
-// ParseRequest is the TS parse operation (§6.5).
+// ParseRequest is the TS parse operation.
 type ParseRequest struct {
 	Protocol int      `json:"protocol"`
 	Op       string   `json:"op"`
 	Files    []string `json:"files"`
 }
 
-// ParseRecord is one parse NDJSON object (§6.5, A.6).
+// ParseRecord is one parse NDJSON object.
 type ParseRecord struct {
 	Record string       `json:"record"`
 	Path   string       `json:"path,omitempty"`
@@ -154,7 +165,7 @@ type ParseError struct {
 }
 
 // SignatureRequest is the signatureAt stdin document: resolve
-// the tracked-type signature (§7.5) of the trackable function at
+// the tracked-type signature of the trackable function at
 // one position. Line and Column are 1-based, counted in Unicode
 // code points. Text, when non-empty, is the editor overlay for
 // Path; empty reads the file from disk.

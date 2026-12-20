@@ -1,5 +1,4 @@
 {
   "id": "callable-crossfile-go",
-  "spec": "§7.5, §23, §24",
   "note": "File A calls Restricted from a tracked Fn whose constructor return type is defined in File B. The warm overlay changes only File B's result type, so A stops being an Fn node. Warm artifacts must equal a cold run of the same final tree."
 }

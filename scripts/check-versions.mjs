@@ -19,17 +19,16 @@ const check = (label, actual) => {
   }
 };
 
-const versionGo = read("internal/version/version.go");
+const versionGo = read("internal/model/version/version.go");
 const m = versionGo.match(/const Version = "([^"]+)"/);
-check("internal/version/version.go const Version", m?.[1]);
+check("internal/model/version/version.go const Version", m?.[1]);
 
-const harvestGo = read("adapters/go/internal/harvest/harvest.go");
-check("adapters/go/internal/harvest const Version", harvestGo.match(/const Version = "([^"]+)"/)?.[1]);
+const harvestGo = read("adapters/go/internal/describe/describe.go");
+check("adapters/go/internal/describe const Version", harvestGo.match(/const Version = "([^"]+)"/)?.[1]);
 
 for (const rel of [
   "adapters/ts/package.json",
-  "runtime/package.json",
-  "npm/backbone/package.json",
+  "npm/hoc-backbone/package.json",
   "editors/vscode/package.json",
 ]) {
   check(`${rel} version`, JSON.parse(read(rel)).version);

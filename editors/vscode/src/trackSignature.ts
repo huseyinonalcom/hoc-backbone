@@ -1,6 +1,7 @@
 import * as vscode from "vscode";
 import type { LanguageClient } from "vscode-languageclient/node";
-import { deriveNodeTypeName, findNodeTypesInsert } from "./trackSignatureCore";
+import { deriveNodeTypeName } from "./deriveNodeTypeName";
+import { findNodeTypesInsert } from "./trackSignatureCore";
 
 interface SignatureResult {
   signature?: string;
@@ -8,7 +9,7 @@ interface SignatureResult {
 
 /**
  * "Track Functions With This Signature" (editor context menu):
- * resolve the tracked signature (§7.5) of the function at the
+ * resolve the tracked signature of the function at the
  * cursor through the language server, then insert the matching
  * node type leaf into backbone.config.mts. The signature is the
  * function's result type, never its name.

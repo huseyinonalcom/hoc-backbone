@@ -1,5 +1,4 @@
 {
   "id": "callable-rules-go",
-  "spec": "§7.2 R4, §10.3, §13.3",
   "note": "The same anonymous caller of Restricted sits in a tracked Fn node and in an exported primitive function. only-tracked allows the tracked caller; ban-callers rejects every caller, including the tracked one."
 }

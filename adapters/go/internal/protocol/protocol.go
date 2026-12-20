@@ -1,7 +1,7 @@
 // Adapter protocol types — GENERATED from
 // schema/adapter-protocol.schema.json by
 // scripts/gen-adapter-protocol.mjs. Do not edit by hand;
-// regenerate after running `backbone schema`.
+// regenerate after running `go run ./cmd/schemaemit`.
 package protocol
 
 const ProtocolVersion = 2
@@ -15,6 +15,7 @@ type AdapterDecl struct {
 	Component     bool      `json:"component,omitempty"`
 	Container     string    `json:"container,omitempty"`
 	Exported      bool      `json:"exported"`
+	Fields        []Field   `json:"fields,omitempty"`
 	Member        bool      `json:"member,omitempty"`
 	Name          string    `json:"name"`
 	Primitive     string    `json:"primitive"`
@@ -46,6 +47,13 @@ type Describe struct {
 type EntryRef struct {
 	Index int    `json:"index"`
 	List  string `json:"list"`
+}
+
+type Field struct {
+	Name     string            `json:"name"`
+	Optional bool              `json:"optional,omitempty"`
+	Tags     map[string]string `json:"tags,omitempty"`
+	Type     string            `json:"type"`
 }
 
 type HarvestRecord struct {

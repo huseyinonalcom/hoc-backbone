@@ -20,36 +20,43 @@ func TestKnownLanguages(t *testing.T) {
 	}
 }
 
-func TestTSCommandPrefersCompiledBinary(t *testing.T) {
+func TestPayloadHashTracksRebuilds(t *testing.T) {
 	dir := t.TempDir()
-	payloadDir := filepath.Join(dir, "adapters", "ts")
-	if err := os.MkdirAll(payloadDir, 0o755); err != nil {
+	dist := filepath.Join(dir, "adapters", "ts", "dist")
+	if err := os.MkdirAll(dist, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	name := "backbone-adapter-ts"
-	if runtime.GOOS == "windows" {
-		name += ".exe"
+	write := func(body string) {
+		if err := os.WriteFile(filepath.Join(dist, "cli.js"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
-	binary := filepath.Join(payloadDir, name)
+	write("v1")
+	a, err := payloadHash(dir, "ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := payloadHash(dir, "ts"); again != a {
+		t.Fatalf("hash not stable: %s != %s", again, a)
+	}
+	write("v2")
+	if b, _ := payloadHash(dir, "ts"); b == a {
+		t.Fatal("rebuilt payload kept its hash")
+	}
+	if _, err := payloadHash(dir, "go"); err == nil {
+		t.Fatal("missing go payload hashed without error")
+	}
+}
 
+func TestTSCommandRunsNode(t *testing.T) {
+	dir := t.TempDir()
 	cmd := tsCommand(dir, []string{"--describe"})
-	script := filepath.Join(payloadDir, "dist", "cli.js")
+	script := filepath.Join(dir, "adapters", "ts", "dist", "cli.js")
 	if filepath.Base(cmd.Path) != "node" && filepath.Base(cmd.Path) != "node.exe" {
-		t.Errorf("without binary: Path = %q, want node fallback", cmd.Path)
+		t.Errorf("Path = %q, want node", cmd.Path)
 	}
 	if len(cmd.Args) != 3 || cmd.Args[1] != script || cmd.Args[2] != "--describe" {
-		t.Errorf("without binary: Args = %v, want [node %s --describe]", cmd.Args, script)
-	}
-
-	if err := os.WriteFile(binary, []byte("x"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	cmd = tsCommand(dir, []string{"harvest"})
-	if cmd.Path != binary {
-		t.Errorf("with binary: Path = %q, want %q", cmd.Path, binary)
-	}
-	if len(cmd.Args) != 2 || cmd.Args[1] != "harvest" {
-		t.Errorf("with binary: Args = %v, want [%s harvest]", cmd.Args, binary)
+		t.Errorf("Args = %v, want [node %s --describe]", cmd.Args, script)
 	}
 }
 

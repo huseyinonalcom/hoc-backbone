@@ -64,7 +64,7 @@ test("parse returns syntax trees in request order", () => {
     assert.ok(records[0].tree, "tree present");
     assert.equal(records[records.length - 1].record, "end");
     assert.equal(records[records.length - 1].files, 1);
-    // Explicit evaluator fields (§4.2 static subset).
+    // Explicit evaluator fields.
     const stmts = records[0].tree.statements;
     assert.equal(records[0].tree.type, "SourceFile");
     const imp = stmts[0];
@@ -126,7 +126,7 @@ function fileRecord(records, p) {
   return records.find((r) => r.record === "file" && r.path === p);
 }
 
-test("harvest overlay buffer replaces disk content (§6.5)", () => {
+test("harvest overlay buffer replaces disk content", () => {
   const root = fs.mkdtempSync(path.join(here, "..", ".test-tmp-"));
   try {
     fs.mkdirSync(path.join(root, "src"), { recursive: true });
@@ -158,7 +158,7 @@ test("harvest overlay buffer replaces disk content (§6.5)", () => {
   }
 });
 
-test("harvest §9.2 name forms and §7.3 catalog", () => {
+test("harvest name forms and catalog", () => {
   const records = harvestFixture({
     "src/probe.ts": [
       '"use client";',
@@ -218,7 +218,7 @@ test("harvest §9.2 name forms and §7.3 catalog", () => {
   expect("statement:1", "statement");
   // Overload range spans first signature to implementation end.
   assert.equal(byName.get("overloaded").range.start[0], byName.get("overloaded").range.end[0] - 2);
-  // Multi-declarator ranges are per-declarator (§9.4).
+  // Multi-declarator ranges are per-declarator.
   assert.ok(byName.get("multi1").range.start[1] < byName.get("multi2").range.start[1]);
   assert.deepEqual(byName.get("multi1").range.end, byName.get("multi1").range.end);
 
@@ -230,7 +230,7 @@ test("harvest §9.2 name forms and §7.3 catalog", () => {
   assert.ok(eq.some((d) => d.name === "export=" && d.primitive === "const"));
 });
 
-test("harvest §11.8 imports/reexports and §10.4 resolution", () => {
+test("harvest imports/reexports and resolution", () => {
   const records = harvestFixture({
     "src/dep.ts": [
       "export function named() { return 1; }",
@@ -257,7 +257,7 @@ test("harvest §11.8 imports/reexports and §10.4 resolution", () => {
   const depAt = (line) => bySpec.get("./dep.js|" + line);
   assert.equal(depAt(1).resolved, "src/dep.ts");
   assert.equal(depAt(3).typeOnly, true);
-  // import = require() is an import record (§11.8); import = A.B is not.
+  // import = require() is an import record; import = A.B is not.
   assert.equal(depAt(5).resolved, "src/dep.ts");
   assert.equal(bySpec.get("ns.named|6"), undefined);
   // Reexports carry reexport (+ typeOnly) and resolve.
@@ -269,13 +269,13 @@ test("harvest §11.8 imports/reexports and §10.4 resolution", () => {
   const refsTo = (name) => main.references.filter((r) => r.to === "decl:src/dep.ts#" + name);
   assert.equal(refsTo("named").filter((r) => r.from === "uses").length, 3, "alias, ns.named, req.named");
   assert.equal(refsTo("def").length, 1);
-  // §10.4 rule 2: namespace member referenced by plain identifier.
+  // Rule 2: namespace member referenced by plain identifier.
   const rule2 = main.references.filter((r) => r.to === "decl:src/main.ts#Values");
   assert.equal(rule2.length, 1);
   assert.equal(rule2[0].from, "Values");
   // import = A.B alias resolves to the original declaration.
   assert.equal(main.references.filter((r) => r.from === "viaEq" && r.to === "decl:src/dep.ts#named").length, 1);
-  // Type annotations are not occurrences (§10.4).
+  // Type annotations are not occurrences.
   assert.equal(main.references.filter((r) => r.from === "typed").length, 0);
   // No dependency-missing diagnostics for resolved imports.
   const diags = records.filter((r) => r.record === "diagnostic" && r.id === "backbone/harvest/dependency-missing");
@@ -309,7 +309,7 @@ test("harvest nested tracked props, JSX and decorator occurrences", () => {
   assert.equal(outer.props.fn.$expr, "ref");
   const innerRef = nested.references.find((r) => r.to === "decl:src/nested.ts#innerId");
   assert.deepEqual(innerRef.fromNested, ["inner"]);
-  // Defining constructor callee is not an occurrence (§10.4).
+  // Defining constructor callee is not an occurrence.
   assert.equal(nested.references.filter((r) => r.to === "decl:src/nested.ts#makeThing").length, 0);
 
   const comp = fileRecord(records, "src/comp.tsx");
@@ -318,6 +318,60 @@ test("harvest nested tracked props, JSX and decorator occurrences", () => {
   assert.equal(jsxRef.via, "call");
   const decRef = comp.references.find((r) => r.to === "decl:src/comp.tsx#dec");
   assert.equal(decRef.via, "call");
+});
+
+test("harvest type fields and call typeArgs", () => {
+  const records = harvestFixture({
+    "src/schema.ts": [
+      "export interface Input { id: string; 'display name'?: string; run(): void; [k: string]: unknown }",
+      "export type Output = { total: number };",
+      "export type Alias = Input;",
+      "export type Thing = { schema?: unknown };",
+      "export function makeThing(p: Thing): Thing { return p; }",
+      "export function schemaOf<T>(): unknown { return undefined; }",
+      "export const t = makeThing({ schema: schemaOf<Input>() });",
+    ].join("\n"),
+  }, [{ signature: "Thing", nodeType: "Thing" }]);
+  const rec = fileRecord(records, "src/schema.ts");
+  const decl = (name) => rec.declarations.find((d) => d.name === name);
+  assert.deepEqual(decl("Input").fields, [
+    { name: "id", type: "string" },
+    { name: "display name", type: "string", optional: true },
+  ]);
+  assert.deepEqual(decl("Output").fields, [{ name: "total", type: "number" }]);
+  assert.equal(decl("Alias").fields, undefined);
+  const schema = decl("t").props.schema;
+  assert.equal(schema.$expr, "call");
+  assert.equal(schema.typeArgs.length, 1);
+  assert.equal(schema.typeArgs[0].$expr, "ref");
+  assert.equal(schema.typeArgs[0].ref, "decl:src/schema.ts#Input");
+  assert.equal(schema.typeArgs[0].text, "Input");
+});
+
+test("harvest compiles nested projects with their own tsconfig", () => {
+  const root = fs.mkdtempSync(path.join(here, "..", ".test-tmp-"));
+  try {
+    fs.mkdirSync(path.join(root, "pkg", "src"), { recursive: true });
+    fs.writeFileSync(path.join(root, "pkg", "tsconfig.json"), JSON.stringify({
+      compilerOptions: { module: "esnext", moduleResolution: "bundler", paths: { "@lib": ["./src/lib.ts"] } },
+      include: ["src"],
+    }));
+    fs.writeFileSync(path.join(root, "pkg", "src", "lib.ts"), "export const v = 1;\n");
+    fs.writeFileSync(path.join(root, "pkg", "src", "ambient.d.ts"), 'declare module "amb" { export const a: number; }\n');
+    fs.writeFileSync(path.join(root, "pkg", "src", "main.ts"),
+      'import { v } from "@lib";\nimport { a } from "amb";\nimport { n } from "nope";\nexport const w = v + a + n;\n');
+    const scope = ["pkg/src/ambient.d.ts", "pkg/src/lib.ts", "pkg/src/main.ts"];
+    const req = { protocol: 2, op: "harvest", repoRoot: root, language: "ts", scope, emit: scope, settings: { trackedTypes: [] } };
+    const records = runCli(["harvest"], JSON.stringify(req)).trim().split("\n").map((l) => JSON.parse(l));
+    const main = fileRecord(records, "pkg/src/main.ts");
+    assert.equal(main.imports[0].resolved, "pkg/src/lib.ts");
+    assert.equal(main.imports[1].external, "amb");
+    assert.equal(main.imports[1].unresolved, undefined);
+    const missing = records.filter((r) => r.record === "diagnostic").map((r) => r.detail);
+    assert.deepEqual(missing, ["Cannot resolve 'nope'"]);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("harvest tracked call, references and resolved imports", () => {

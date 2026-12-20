@@ -2,7 +2,7 @@
   "name": "backbone-adapter-ts",
   "version": "0.0.2",
   "private": true,
-  "description": "TypeScript language adapter skeleton for HOC Backbone (tsgo, protocol v1).",
+  "description": "TypeScript language adapter for HOC Backbone (adapter protocol 2).",
   "type": "module",
   "bin": {
     "backbone-adapter-ts": "./dist/cli.js"

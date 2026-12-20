@@ -1,3 +1,0 @@
-{
-  "note": "Pending kernel fixture. The stdout control-line parser is unit-tested in internal/hooks. Deterministic test hooks from \u00a724 are not shipped yet."
-}

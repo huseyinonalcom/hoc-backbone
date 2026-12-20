@@ -1,5 +1,29 @@
 {
   "$defs": {
+    "Codegen": {
+      "additionalProperties": false,
+      "properties": {
+        "generators": {
+          "items": {
+            "$ref": "#/$defs/Generator"
+          },
+          "type": "array"
+        },
+        "globalConfig": {
+          "$ref": "#/$defs/CodegenGlobal"
+        }
+      },
+      "type": "object"
+    },
+    "CodegenGlobal": {
+      "additionalProperties": false,
+      "properties": {
+        "tokenShape": {
+          "$ref": "#/$defs/TokenShape"
+        }
+      },
+      "type": "object"
+    },
     "Condition": {
       "additionalProperties": false,
       "properties": {
@@ -53,6 +77,9 @@
     },
     "Config": {
       "properties": {
+        "codegen": {
+          "$ref": "#/$defs/Codegen"
+        },
         "directories": {
           "items": {
             "$ref": "#/$defs/DirectoryEntry"
@@ -61,12 +88,6 @@
         },
         "failures": {
           "$ref": "#/$defs/Failures"
-        },
-        "hooks": {
-          "items": {
-            "$ref": "#/$defs/Hook"
-          },
-          "type": "array"
         },
         "ignore": {
           "items": {
@@ -176,49 +197,88 @@
       },
       "type": "object"
     },
-    "Hook": {
+    "FillMarkers": {
       "additionalProperties": false,
       "properties": {
-        "command": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "env": {
-          "additionalProperties": {
-            "type": "string"
-          },
-          "type": "object"
-        },
-        "name": {
+        "end": {
           "type": "string"
         },
-        "onTimeout": {
-          "enum": [
-            "warn-and-continue",
-            "fail"
-          ],
+        "start": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "type": "object"
+    },
+    "Generator": {
+      "additionalProperties": false,
+      "properties": {
+        "fill": {
+          "$ref": "#/$defs/FillMarkers"
+        },
+        "id": {
           "type": "string"
         },
-        "runIn": {
+        "output": {
+          "type": "string"
+        },
+        "severity": {
           "enum": [
-            "cli",
-            "lsp",
-            "both"
+            "error",
+            "warning",
+            "info"
           ],
           "type": "string"
         },
         "source": {
           "type": "string"
         },
-        "timeout": {
-          "type": "integer"
+        "subject": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ]
+        },
+        "template": {
+          "type": "string"
+        },
+        "tokenShape": {
+          "$ref": "#/$defs/TokenShape"
+        },
+        "tokens": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/Token"
+              }
+            ]
+          },
+          "type": "object"
+        },
+        "unfilled": {
+          "$ref": "#/$defs/Predicate"
+        },
+        "where": {
+          "$ref": "#/$defs/Predicate"
         }
       },
       "required": [
-        "name",
-        "command"
+        "id",
+        "template",
+        "output"
       ],
       "type": "object"
     },
@@ -288,15 +348,6 @@
       "additionalProperties": false,
       "properties": {
         "adapterTimeout": {
-          "type": "integer"
-        },
-        "controlLineBytes": {
-          "type": "integer"
-        },
-        "tagBytesPerHook": {
-          "type": "integer"
-        },
-        "tagBytesPerTarget": {
           "type": "integer"
         }
       },
@@ -428,8 +479,7 @@
         }
       },
       "required": [
-        "message",
-        "severity"
+        "message"
       ],
       "type": "object"
     },
@@ -445,6 +495,48 @@
       },
       "required": [
         "kind"
+      ],
+      "type": "object"
+    },
+    "Token": {
+      "additionalProperties": false,
+      "properties": {
+        "empty": {
+          "type": "string"
+        },
+        "join": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "transform": {
+          "enum": [
+            "slug",
+            "lower",
+            "upper"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "TokenShape": {
+      "additionalProperties": false,
+      "properties": {
+        "end": {
+          "type": "string"
+        },
+        "start": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "start",
+        "end"
       ],
       "type": "object"
     }

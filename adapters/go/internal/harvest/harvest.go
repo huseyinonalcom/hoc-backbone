@@ -1,5 +1,5 @@
-// Package goharvest is the Go language adapter (§6.4–§6.6), linked into
-// the kernel process (§6.4 MAY) and reused by the standalone
+// Package goharvest is the Go language adapter, linked into
+// the kernel process and reused by the standalone
 // backbone-adapter-go command. It loads scoped packages with go/packages
 // under a fixed build context and reports declarations, references,
 // imports, and diagnostics in adapter-protocol shapes.
@@ -14,34 +14,36 @@ import (
 	"go/types"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strconv"
 	"strings"
 
 	"golang.org/x/tools/go/packages"
 
+	"github.com/huseyinonalcom/hoc-backbone/adapters/go/internal/describe"
+	"github.com/huseyinonalcom/hoc-backbone/adapters/go/internal/goenv"
+	"github.com/huseyinonalcom/hoc-backbone/adapters/go/internal/normpath"
 	"github.com/huseyinonalcom/hoc-backbone/adapters/go/internal/protocol"
 )
 
 // TrackedType declares signature tracking for one node type: every
 // top-level function whose single result type matches Type becomes
-// a constructor of NodeType (§6 signature tracking).
+// a constructor of NodeType.
 type TrackedType struct {
 	Type     string
 	NodeType string
 }
 
-// Settings is the §6.5 settings.trackedTypes list for Go: the flattened
+// Settings is the settings.trackedTypes list for Go: the flattened
 // non-primitive node type leaves, in leaf-name order. Build context is
-// fixed (§6.6); there are no explicit constructors or type-error modes.
+// fixed; there are no explicit constructors or type-error modes.
 type Settings struct {
 	TrackedTypes []TrackedType
 	// Overlays maps absolute file paths to unsaved buffer contents
-	// (LSP file-local runs, §22.3). Nil in normal runs.
+	// (LSP file-local runs). Nil in normal runs.
 	Overlays map[string][]byte
 	// Emit lists the repo-relative scope files to produce file
-	// records for (§6.5). Nil or empty means the whole scope.
+	// records for. Nil or empty means the whole scope.
 	// Harvest still checks every scoped file (emit independence);
 	// only the returned file records are filtered.
 	Emit []string
@@ -53,7 +55,7 @@ type FileInput struct {
 	Abs string // absolute path
 }
 
-// Diagnostic is one broken-code diagnostic (§6.7).
+// Diagnostic is one broken-code diagnostic.
 type Diagnostic struct {
 	ID     string
 	File   string // repo-relative path, "" for document-level
@@ -62,7 +64,7 @@ type Diagnostic struct {
 	Detail string
 }
 
-// Result is a full harvest (§6.5 records, in-process form).
+// Result is a full harvest.
 type Result struct {
 	Files    []protocol.HarvestRecord // record == "file"
 	Packages []protocol.HarvestRecord // record == "package"
@@ -77,91 +79,21 @@ type Result struct {
 	Emit []string
 }
 
-// Records returns the full ordered NDJSON record sequence for the
-// result (§6.5): packages sorted by path, units sorted by first
-// member, files in emit order (Files is sorted by path and emit is a
-// sorted subset), diagnostics sorted with file-less first, then one
-// end record. File records carry their imports (§6.5).
-func (r *Result) Records() []protocol.HarvestRecord {
-	out := make([]protocol.HarvestRecord, 0, len(r.Packages)+len(r.Units)+len(r.Files)+len(r.Diags)+1)
-	out = append(out, r.Packages...)
-	out = append(out, r.Units...)
-	byFileImports := map[string][]protocol.Import{}
-	for _, imp := range r.Imports {
-		byFileImports[imp.File] = append(byFileImports[imp.File], imp)
-	}
-	for _, f := range r.Files {
-		rec := f
-		if imps := byFileImports[f.Path]; len(imps) > 0 {
-			rec.Imports = imps
-		}
-		out = append(out, rec)
-	}
-	diags := append([]Diagnostic(nil), r.Diags...)
-	sort.SliceStable(diags, func(i, j int) bool { return diagLess(diags[i], diags[j]) })
-	for _, d := range diags {
-		rec := protocol.HarvestRecord{Record: "diagnostic", ID: d.ID, Syntax: d.Syntax, Detail: d.Detail, Range: d.Range}
-		if d.File != "" {
-			rec.Path = d.File
-		}
-		out = append(out, rec)
-	}
-	out = append(out, protocol.HarvestRecord{Record: "end", Files: len(r.Files)})
-	return out
-}
-
-func diagLess(a, b Diagnostic) bool {
-	if (a.File == "") != (b.File == "") {
-		return a.File == ""
-	}
-	if a.File != b.File {
-		return a.File < b.File
-	}
-	ar, br := diagRangeStart(a), diagRangeStart(b)
-	if ar != br {
-		return rangeStartLess(ar, br)
-	}
-	return a.ID < b.ID
-}
-
-func diagRangeStart(d Diagnostic) protocol.Pos {
-	if d.Range == nil {
-		return protocol.Pos{0, 0}
-	}
-	return d.Range.Start
-}
-
-// Harvest runs one §6.5 harvest over scope.
+// Harvest runs one harvest over scope.
 func Harvest(root string, scope []FileInput, st Settings) (*Result, error) {
-	res := &Result{Adapter: Describe()}
+	res := &Result{Adapter: describe.Describe()}
 	if len(scope) == 0 {
 		return res, nil
 	}
-	loadDir := loaderDir(root, scope)
-	cfg := &packages.Config{
-		Mode:    packages.NeedName | packages.NeedFiles | packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo | packages.NeedDeps | packages.NeedImports | packages.NeedModule,
-		Dir:     loadDir,
-		Tests:   true,
-		Env:     buildEnv(root),
-		Overlay: st.Overlays,
-	}
-	// Load by directory pattern, not per-file "file=" patterns: the
-	// go/packages driver runs one `go list` per file= query (~0.3s
-	// each), while directory patterns coalesce into one invocation
-	// per package directory. Scope files no root covers (build-
-	// excluded or otherwise missed) fall back to file= patterns.
-	roots, err := packages.Load(cfg, loadPatterns(loadDir, scope)...)
-	if err != nil {
-		return nil, fmt.Errorf("go/packages load: %w", err)
-	}
-	if missing := uncoveredScopeFiles(roots, scope); len(missing) > 0 {
-		pats := make([]string, len(missing))
-		for i, f := range missing {
-			pats[i] = "file=" + filepath.Clean(f.Abs)
+	fset := token.NewFileSet()
+	env := goenv.Build(root)
+	var roots []*packages.Package
+	for _, group := range moduleGroups(root, scope) {
+		more, err := loadGroup(fset, env, root, group, st.Overlays)
+		if err != nil {
+			return nil, err
 		}
-		if more, ferr := packages.Load(cfg, pats...); ferr == nil {
-			roots = append(roots, more...)
-		}
+		roots = append(roots, more...)
 	}
 	h := &harvester{
 		root:           root,
@@ -174,12 +106,12 @@ func Harvest(root string, scope []FileInput, st Settings) (*Result, error) {
 		memberIndex:    map[string]*declWork{},
 	}
 	for _, f := range scope {
-		h.scopeByAbs[normPath(f.Abs)] = f
+		h.scopeByAbs[normpath.Norm(f.Abs)] = f
 	}
 	packages.Visit(roots, nil, func(p *packages.Package) {
 		h.pkgByPath[p.PkgPath] = p
 	})
-	// Signature tracking (§7.5): every top-level function without a
+	// Signature tracking: every top-level function without a
 	// receiver whose single result type matches a tracked type is a
 	// tracked constructor of that entry's node type. The first matching
 	// tracked type (settings order) wins.
@@ -210,7 +142,7 @@ func Harvest(root string, scope []FileInput, st Settings) (*Result, error) {
 			}
 		})
 	}
-	// Choose, per scoped file, the package variant to harvest from (§6.6).
+	// Choose, per scoped file, the package variant to harvest from.
 	chosen := map[string]*packages.Package{} // abs file -> package
 	for _, rootPkg := range roots {
 		for _, syn := range rootPkg.Syntax {
@@ -218,7 +150,7 @@ func Harvest(root string, scope []FileInput, st Settings) (*Result, error) {
 			if f == nil {
 				continue
 			}
-			abs := normPath(f.Name())
+			abs := normpath.Norm(f.Name())
 			if _, scoped := h.scopeByAbs[abs]; !scoped {
 				continue
 			}
@@ -253,7 +185,7 @@ func Harvest(root string, scope []FileInput, st Settings) (*Result, error) {
 	}
 	// Scoped files in no chosen variant were excluded by build constraints.
 	for _, sf := range scope {
-		if _, done := chosen[normPath(sf.Abs)]; done {
+		if _, done := chosen[normpath.Norm(sf.Abs)]; done {
 			continue
 		}
 		rec, diag := h.skippedFile(sf)
@@ -262,12 +194,12 @@ func Harvest(root string, scope []FileInput, st Settings) (*Result, error) {
 			res.Diags = append(res.Diags, *diag)
 		}
 	}
-	// Package records: one per directory with harvested files (§6.5).
+	// Package records: one per directory with harvested files.
 	res.Packages = h.packageRecords(chosen)
-	// Unit records (§6.5, §23): one per chosen package variant, plus
+	// Unit records: one per chosen package variant, plus
 	// one per build-constraint-skipped scoped file.
 	res.Units = h.unitRecords(root, scope, chosen)
-	// Emit filter (§6.5): file records only for emit files; file
+	// Emit filter: file records only for emit files; file
 	// diagnostics only for emit files (file-less always kept).
 	// Request-level records (packages, units) are unaffected.
 	res.Emit = st.Emit
@@ -303,6 +235,81 @@ func Harvest(root string, scope []FileInput, st Settings) (*Result, error) {
 		return rangeLess(res.Imports[i].Range, res.Imports[j].Range)
 	})
 	return res, nil
+}
+
+// loadGroup loads the packages of one module's scope files.
+// Load by directory pattern, not per-file "file=" patterns: the
+// go/packages driver runs one `go list` per file= query (~0.3s
+// each), while directory patterns coalesce into one invocation
+// per package directory. Scope files no root covers (build-
+// excluded or otherwise missed) fall back to file= patterns.
+func loadGroup(fset *token.FileSet, env []string, root string, scope []FileInput, overlays map[string][]byte) ([]*packages.Package, error) {
+	loadDir := loaderDir(root, scope)
+	cfg := &packages.Config{
+		Mode:    packages.NeedName | packages.NeedFiles | packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo | packages.NeedDeps | packages.NeedImports | packages.NeedModule,
+		Dir:     loadDir,
+		Fset:    fset,
+		Tests:   true,
+		Env:     env,
+		Overlay: overlays,
+	}
+	roots, err := packages.Load(cfg, loadPatterns(loadDir, scope)...)
+	if err != nil {
+		return nil, fmt.Errorf("go/packages load: %w", err)
+	}
+	if missing := uncoveredScopeFiles(roots, scope); len(missing) > 0 {
+		pats := make([]string, len(missing))
+		for i, f := range missing {
+			pats[i] = "file=" + filepath.Clean(f.Abs)
+		}
+		if more, ferr := packages.Load(cfg, pats...); ferr == nil {
+			roots = append(roots, more...)
+		}
+	}
+	return roots, nil
+}
+
+// moduleGroups splits the scope by the nearest go.mod at or below
+// root, so a repository with several modules loads each module from
+// inside it. A root go.work already spans its modules, so the scope
+// stays one group. Files with no go.mod at or below root form one
+// group of their own. Groups are ordered by module directory.
+func moduleGroups(root string, scope []FileInput) [][]FileInput {
+	if _, err := os.Stat(filepath.Join(root, "go.work")); err == nil {
+		return [][]FileInput{scope}
+	}
+	rootDir := normpath.Norm(root)
+	modOf := map[string]string{} // normalized dir -> module dir ("" none)
+	var nearest func(dir string) string
+	nearest = func(dir string) string {
+		key := normpath.Norm(dir)
+		if m, ok := modOf[key]; ok {
+			return m
+		}
+		m := ""
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			m = key
+		} else if parent := filepath.Dir(dir); key != rootDir && parent != dir && strings.HasPrefix(key, rootDir+"/") {
+			m = nearest(parent)
+		}
+		modOf[key] = m
+		return m
+	}
+	byMod := map[string][]FileInput{}
+	for _, f := range scope {
+		m := nearest(filepath.Dir(filepath.Clean(f.Abs)))
+		byMod[m] = append(byMod[m], f)
+	}
+	mods := make([]string, 0, len(byMod))
+	for m := range byMod {
+		mods = append(mods, m)
+	}
+	sort.Strings(mods)
+	groups := make([][]FileInput, len(mods))
+	for i, m := range mods {
+		groups[i] = byMod[m]
+	}
+	return groups
 }
 
 // loadPatterns returns one relative directory pattern per distinct
@@ -341,13 +348,13 @@ func uncoveredScopeFiles(roots []*packages.Package, scope []FileInput) []FileInp
 		for _, syn := range rp.Syntax {
 			f := rp.Fset.File(syn.Pos())
 			if f != nil {
-				covered[normPath(f.Name())] = true
+				covered[normpath.Norm(f.Name())] = true
 			}
 		}
 	}
 	var missing []FileInput
 	for _, sf := range scope {
-		if !covered[normPath(sf.Abs)] {
+		if !covered[normpath.Norm(sf.Abs)] {
 			missing = append(missing, sf)
 		}
 	}
@@ -387,7 +394,7 @@ func loaderDir(root string, scope []FileInput) string {
 }
 
 // trackedMatch reports whether a single-result type matches a tracked
-// signature (§7.5): a bare name matches any package's type of that name
+// signature: a bare name matches any package's type of that name
 // (pointer or not); a qualified [*]path.Type matches exactly — the
 // leading * is significant, so pointer-ness must agree.
 func trackedMatch(sig string, res types.Type) bool {
@@ -423,7 +430,7 @@ func trackedMatch(sig string, res types.Type) bool {
 	if obj.Name() != rest {
 		return false
 	}
-	// Bare name: pointer or not (§7.5); an explicit * still requires
+	// Bare name: pointer or not; an explicit * still requires
 	// a pointer result.
 	return !wantPtr || isPtr
 }
@@ -441,19 +448,6 @@ func inferPropsArg(sig *types.Signature) int {
 	return 0
 }
 
-// normPath canonicalizes an absolute path for map keys: OS-cleaned,
-// slash-separated, so scan-produced slash paths match loader-native
-// backslash paths on Windows. Windows paths are case-insensitive
-// (scan Abs via filepath.Abs gives G:\GitHub\..., the loader Dir form
-// may give G:/github/...), so fold case there.
-func normPath(p string) string {
-	p = filepath.Clean(p)
-	if runtime.GOOS == "windows" {
-		p = strings.ToLower(p)
-	}
-	return filepath.ToSlash(p)
-}
-
 func rangeLess(a, b protocol.Range) bool {
 	if a.Start != b.Start {
 		return a.Start[0] < b.Start[0] || (a.Start[0] == b.Start[0] && a.Start[1] < b.Start[1])
@@ -462,7 +456,7 @@ func rangeLess(a, b protocol.Range) bool {
 }
 
 // variantRank prefers the [p.test] variant for internal files and the
-// p_test variant for external test files (§6.6). Lower is better; the
+// p_test variant for external test files. Lower is better; the
 // caller compares per file, and both variants contain regular files, so
 // rank by ID shape: internal test variant (0) < plain (1) < external (2)
 // < synthetic test main (3). External files exist only in the external
@@ -480,104 +474,18 @@ func variantRank(p *packages.Package) int {
 	return 1
 }
 
-func buildEnv(root string) []string {
-	// Fixed build context (§6.6): linux/amd64, cgo off, no build tags.
-	goos := "linux"
-	goarch := "amd64"
-	cgo := "0"
-	env := []string{}
-	for _, kv := range os.Environ() {
-		k, _, _ := strings.Cut(kv, "=")
-		switch k {
-		case "GOOS", "GOARCH", "CGO_ENABLED", "GOWORK", "GOFLAGS":
-			continue
-		}
-		env = append(env, kv)
-	}
-	gowork := "off"
-	if _, err := os.Stat(filepath.Join(root, "go.work")); err == nil {
-		gowork = filepath.Join(root, "go.work")
-	}
-	flags := "-mod=readonly"
-	env = append(env,
-		"GOOS="+goos,
-		"GOARCH="+goarch,
-		"CGO_ENABLED="+cgo,
-		"GOWORK="+gowork,
-		"GOFLAGS="+flags,
-		"GOPROXY=off",
-	)
-	return env
-}
-
-// Version is this adapter's release version. The root VERSION file
-// is the source of truth; scripts/check-versions.mjs enforces it.
-const Version = "0.0.2"
-
-// Describe is this adapter's --describe document (§6.4).
-func Describe() protocol.Describe {
-	d := protocol.Describe{
-		Adapter:        "backbone-adapter-go",
-		AdapterVersion: Version,
-		Protocol:       protocol.ProtocolVersion,
-		Language:       "go",
-	}
-	if out, err := execGoVersion(); err == nil {
-		d.Toolchain = out
-	}
-	d.ImmutableRoots = immutableRoots()
-	return d
-}
-
-// immutableRoots lists directories whose contents are fixed by the
-// toolchain version: GOROOT and the Go module cache (§6.4, §23).
-func immutableRoots() []string {
-	var roots []string
-	if goroot := runtime.GOROOT(); goroot != "" {
-		roots = append(roots, filepath.Clean(goroot))
-	}
-	modcache := os.Getenv("GOMODCACHE")
-	if modcache == "" {
-		gopath := os.Getenv("GOPATH")
-		if gopath == "" {
-			if home, err := os.UserHomeDir(); err == nil && home != "" {
-				gopath = filepath.Join(home, "go")
-			}
-		}
-		if gopath != "" {
-			modcache = filepath.Join(gopath, "pkg", "mod")
-		}
-	}
-	if modcache != "" {
-		roots = append(roots, filepath.Clean(modcache))
-	}
-	return roots
-}
-
 type harvester struct {
-	root          string
-	st            Settings
-	scopeByAbs    map[string]FileInput
-	pkgByPath     map[string]*packages.Package
-	imports       []protocol.Import
-	loadDiags     []Diagnostic
+	root           string
+	st             Settings
+	scopeByAbs     map[string]FileInput
+	pkgByPath      map[string]*packages.Package
+	imports        []protocol.Import
+	loadDiags      []Diagnostic
 	trackedByFunc  map[string]int // pkgPath\x00name -> settings trackedTypes index
 	propsArgByFunc map[string]int // pkgPath\x00name -> inferred props argument index
-	fileStates    []*fileState
-	declRegistry  map[string]*declWork
-	memberIndex   map[string]*declWork // container decl id + \x00 + full member name -> member
-}
-
-func execGoVersion() (*protocol.Toolchain, error) {
-	out, err := goVersionOutput()
-	if err != nil {
-		return nil, err
-	}
-	fields := strings.Fields(out)
-	if len(fields) < 3 {
-		return nil, fmt.Errorf("unexpected go version output")
-	}
-	return &protocol.Toolchain{Name: "go", Version: fields[2]}, nil
+	fileStates     []*fileState
+	declRegistry   map[string]*declWork
+	memberIndex    map[string]*declWork // container decl id + \x00 + full member name -> member
 }
 
 func (h *harvester) collectLoadDiags(roots []*packages.Package, chosen map[string]*packages.Package) {
@@ -593,7 +501,7 @@ func (h *harvester) collectLoadDiags(roots []*packages.Package, chosen map[strin
 			case packages.ListError:
 				id = "backbone/go/load"
 			case packages.TypeError:
-				// Semantic diagnostics are never emitted (§6.7).
+				// Semantic diagnostics are never emitted.
 				continue
 			default:
 				continue
@@ -728,8 +636,8 @@ type declWork struct {
 	memberOf   string   // container var decl id for members
 	valueExpr  ast.Expr // value expression for var classification / props
 	spec       ast.Node // defining spec/func node
-	trackedIdx int // -1 none, else settings trackedTypes index
-	propsArg   int // inferred props argument index for a tracked call
+	trackedIdx int      // -1 none, else settings trackedTypes index
+	propsArg   int      // inferred props argument index for a tracked call
 }
 
 type fileState struct {
@@ -810,7 +718,7 @@ func (fs *fileState) textOf(expr ast.Expr) (string, bool) {
 func (fs *fileState) exprText_256(expr ast.Expr) (string, bool) { return fs.textOf(expr) }
 
 // unitRecords builds one unit record per chosen package variant plus
-// one per scoped file in no variant (build constraints) (§6.5, §23).
+// one per scoped file in no variant (build constraints).
 // Reads enumerate every file the variant's records depended on that
 // this adapter can observe: the variant's and its transitive imports'
 // Go files, their go.mod files, the root go.work probe, and listings
@@ -909,7 +817,7 @@ func (h *harvester) unitRecords(root string, scope []FileInput, chosen map[strin
 			}
 		}
 		visit(v.pkg)
-		// Root go.work probe (§6.6): present hash or null entry.
+		// Root go.work probe: present hash or null entry.
 		{
 			abs := filepath.Join(root, "go.work")
 			r := readOf(abs)
@@ -925,7 +833,7 @@ func (h *harvester) unitRecords(root string, scope []FileInput, chosen map[strin
 		})
 	}
 	for _, sf := range scope {
-		if _, done := chosen[normPath(sf.Abs)]; done {
+		if _, done := chosen[normpath.Norm(sf.Abs)]; done {
 			continue
 		}
 		r := readOf(sf.Abs)
@@ -948,7 +856,7 @@ func hashBytes(b []byte) string {
 }
 
 // repoRel returns the path relative to root (slash form) when abs is
-// under root, else the absolute cleaned path (§23 read sets).
+// under root, else the absolute cleaned path.
 func repoRel(root, abs string) string {
 	abs = filepath.Clean(abs)
 	rel, err := filepath.Rel(filepath.Clean(root), abs)

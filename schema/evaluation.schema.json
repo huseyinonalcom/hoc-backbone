@@ -217,7 +217,6 @@
         "class": {
           "enum": [
             "rule",
-            "hook",
             "brokenCode",
             "kernelFault",
             "diagnostic"
